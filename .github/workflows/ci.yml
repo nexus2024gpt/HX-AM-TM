@@ -1,0 +1,81 @@
+name: CI
+
+# Две настройки взяты из Nexus Smart Hub, где за них заплатили квотой Actions:
+#   paths-ignore — не гонять сборку на правки документации
+#   concurrency  — новый пуш в ту же ветку отменяет предыдущий прогон
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'DECISIONS/**'
+      - '.gitignore'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'DECISIONS/**'
+      - '.gitignore'
+  # Ручной запуск: коммит, правящий только *.md, сборку не запускает, и main может
+  # остаться без зелёного CI. `gh workflow run CI --ref main`.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Версия совпадает с локальным venv (3.14). Меняется одновременно здесь и в README/CLAUDE.md.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      # Не требует зависимостей — идёт первой и ловит расхождение структуры с картой.
+      - name: Карта модулей не отстала от кода
+        run: python -m scripts.archmap --check
+
+      # Данные и файлы ключей в индексе git (TM-4). Секреты по форме — в secrets.yml.
+      - name: Данные и ключи не в git
+        run: python -m scripts.check_leak
+
+      - name: Зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Линт
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Тесты
+        run: pytest
+
+  # Известные уязвимости зависимостей — отдельным джобом: находка в пакете не должна
+  # прятать результат тестов, и наоборот. pip-audit — инструмент прогона, не зависимость
+  # проекта; версия прибита. Пока requirements.txt пуст, шаг проходит вхолостую.
+  deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Известные уязвимости зависимостей
+        run: |
+          if ! grep -qE '^[^#[:space:]]' requirements.txt; then
+            echo "зависимостей времени выполнения ещё нет — пропуск"
+            exit 0
+          fi
+          python -m pip install pip-audit==2.9.0
+          pip-audit -r requirements.txt --progress-spinner off

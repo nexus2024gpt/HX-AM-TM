@@ -1,0 +1,17 @@
+#!/bin/sh
+# Локальный сторож перед коммитом. Подключается один раз на машине:
+#   git config core.hooksPath .githooks        (делает scripts/setup-dev.ps1)
+# Ловит то, за что CI краснеет позже и дороже: данные в индексе, замечания линтера,
+# отставшая карта модулей. Обойти можно `git commit --no-verify` — но CI всё равно
+# проверит то же самое, и в публичном репозитории история не стирается.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+if [ -x .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe
+elif [ -x .venv/bin/python ]; then PY=.venv/bin/python
+else PY=python; fi
+
+"$PY" -m scripts.check_leak --pending
+"$PY" -m ruff check .
+"$PY" -m ruff format --check .
+"$PY" -m scripts.archmap --check
