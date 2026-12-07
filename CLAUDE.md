@@ -39,7 +39,19 @@
 - Всё на `D:`: проект `D:\HX AM TM`, данные — `TM_DATA_DIR` (по умолчанию `D:\HX-AM-TM-data`),
   вне репозитория. Системный `C:` не засорять.
 - venv — `.venv` в корне. Развернуть заново: `pwsh -File scripts\setup-dev.ps1`.
-- Postgres 17 на машине (`D:\pgsql`); журнал прогнозов — в нём. База ещё не создана.
+- Postgres 17 — служба `postgresql-x64-17` (бинарники `D:\pgsql`), общая с другими проектами.
+  Свои роль и база: `hxam_tm` (UTF8, uk-UA), создаются `scripts\db-setup.ps1` (пароль
+  суперпользователя — через `PGPASSWORD`, скрипт его не спрашивает). `DATABASE_URL` — в `.env`.
+- Пакеты (обоснования — в `requirements.txt`): numpy, pandas, pyarrow (parquet), scipy,
+  scikit-learn, psycopg, httpx; для ноутбуков VS Code — ipykernel.
+- **Проверка среды одной командой:** `python -m scripts.check_env` (пакеты, каталог данных,
+  база, ключи — только статусы, значения не печатает).
+- Ключи (`DEEPSEEK_API_KEY`, `YOUTUBE_API_KEY`) берутся из ключей владельца и лежат только
+  в локальном `.env`. Ключ DeepSeek общий с Smart Hub: расход делят, поэтому все вызовы
+  идут через единый вход с журналом (TM-3). У ключей Google YouTube Data API v3 не включён.
+- **TLS:** Avast подменяет сертификаты, `httpx` по умолчанию их не знает
+  (`CERTIFICATE_VERIFY_FAILED`). Проверку не отключать: `httpx.Client(verify=ssl.create_default_context())`
+  берёт хранилище сертификатов Windows.
 - Анализируемый код чужих репозиториев (`D:\razvedka-hx\`) не запускается и не импортируется.
 
 ## Команды

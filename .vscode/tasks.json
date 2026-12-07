@@ -31,6 +31,13 @@
       "problemMatcher": []
     },
     {
+      "label": "Среда: проверка (пакеты, данные, база, ключи)",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "scripts.check_env"],
+      "problemMatcher": []
+    },
+    {
       "label": "Утечки",
       "type": "shell",
       "command": "${workspaceFolder}/.venv/Scripts/python.exe",

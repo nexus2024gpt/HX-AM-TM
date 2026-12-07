@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -74,8 +75,18 @@ def post(payload: dict) -> int:
     cmd = ruff_cmd()
     if not cmd:
         return 0
+    # Относительный путь, а не абсолютный: хук получает его с буквой диска в нижнем регистре
+    # (`d:\...`), и glob из `per-file-ignores` (`scripts/*`) тогда не совпадает с корнем
+    # проекта — ruff начинает ругаться на print в скриптах. relpath регистр диска не различает.
+    # Файлы вне проекта (временные, черновики) не проверяются вовсе.
+    try:
+        rel = os.path.relpath(path, ROOT)
+    except ValueError:
+        return 0
+    if rel.startswith(".."):
+        return 0
     done = subprocess.run(
-        [*cmd, "check", "--output-format", "concise", path],
+        [*cmd, "check", "--output-format", "concise", rel],
         cwd=ROOT,
         capture_output=True,
         text=True,

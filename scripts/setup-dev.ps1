@@ -73,4 +73,7 @@ if ($Shortcut) {
     Write-Host "[setup] ярлык: $lnk"
 }
 
-Write-Host "[setup] готово. Проверка: .venv\Scripts\python.exe -m pytest"
+Write-Host "[setup] готово. Дальше:"
+Write-Host "        `$env:PGPASSWORD = '<пароль postgres>'; pwsh -File scripts\db-setup.ps1   # база hxam_tm"
+Write-Host "        .venv\Scripts\python.exe -m scripts.check_env                              # проверка среды"
+Write-Host "        .venv\Scripts\python.exe -m pytest"
