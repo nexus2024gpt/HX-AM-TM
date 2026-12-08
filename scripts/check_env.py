@@ -22,6 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from collect import config
+
 ROOT = Path(__file__).resolve().parent.parent
 
 #: Нижняя граница Python — та же, что `requires-python` в pyproject.toml.
@@ -39,15 +41,8 @@ KEYS = {
 
 
 def read_env() -> dict[str, str]:
-    path = ROOT / ".env"
-    out: dict[str, str] = {}
-    if not path.is_file():
-        return out
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            name, value = line.split("=", 1)
-            out[name.strip()] = value.strip()
-    return out
+    """`.env` проекта; разбор общий со сборщиками (collect.config, только стандартная библиотека)."""
+    return config.read_env(ROOT / ".env")
 
 
 def check_python() -> list[str]:
