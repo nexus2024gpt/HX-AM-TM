@@ -111,12 +111,22 @@ def bootstrap_brier_skill(
     y: np.ndarray,
     n_boot: int = 500,
     seed: int = 20261208,
+    block_days: int = 1,
 ) -> dict[str, float]:
-    """Скилл модели против базового уровня и 95 %-й интервал бутстрепа по дням (дни ресэмплируются)."""
+    """Скилл модели против базового уровня и 95 %-й интервал бутстрепа блоками дней.
+
+    `block_days = 1` (по умолчанию) — ресэмплируются отдельные дни; `block_days = 7` — недели: блок —
+    подряд идущие `block_days` календарных дней от первого дня выборки. Волны событий длятся дольше суток
+    (24–29.07.2024 — шесть дней), поэтому блок в один день может занижать неопределённость.
+    """
     y = np.asarray(y, dtype=float)
     se_m = (np.asarray(p_model, dtype=float) - y) ** 2
     se_r = (np.asarray(p_ref, dtype=float) - y) ** 2
-    codes, uniq = pd.factorize(np.asarray(days))
+    if block_days == 1:
+        codes, uniq = pd.factorize(np.asarray(days))
+    else:
+        d = pd.to_datetime(np.asarray(days))
+        codes, uniq = pd.factorize(((d - d.min()).days // block_days).to_numpy())
     sum_m = np.bincount(codes, weights=se_m, minlength=len(uniq))
     sum_r = np.bincount(codes, weights=se_r, minlength=len(uniq))
     point = 1.0 - sum_m.sum() / sum_r.sum()
@@ -125,6 +135,24 @@ def bootstrap_brier_skill(
     boots = 1.0 - sum_m[picks].sum(axis=1) / sum_r[picks].sum(axis=1)
     lo, hi = np.percentile(boots, [2.5, 97.5])
     return {"skill": float(point), "lo": float(lo), "hi": float(hi), "days": len(uniq)}
+
+
+def hindsight_constant_skill(p_model: np.ndarray, y: np.ndarray) -> dict[str, float]:
+    """Скилл модели против константы «задним числом» — фактической частоты периода r с Брайером r(1 − r).
+
+    Константа недостижима (она знает частоту проверки), поэтому это самая жёсткая простая база: если модель
+    обыгрывает и её, выигрыш идёт от различения прогнозов, а не от удачной калибровки уровня.
+    """
+    y = np.asarray(y, dtype=float)
+    r = float(y.mean())
+    bs_ref = r * (1.0 - r)
+    bs_model = brier(p_model, y)
+    return {
+        "rate": r,
+        "brier_hindsight": bs_ref,
+        "brier_model": bs_model,
+        "skill": skill(bs_model, bs_ref),
+    }
 
 
 #: Лаг от дня первого события до события в B: в данных 2–16 дней; 20 — с запасом.
