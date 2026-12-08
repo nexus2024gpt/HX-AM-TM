@@ -1,0 +1,64 @@
+# --- СЕКРЕТЫ: никогда не коммитим ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+**/credentials*
+**/token*
+!**/tokenizer*
+
+# --- ДАННЫЕ: снимки площадок и выгрузки в git не кладутся ---
+# Репозиторий публичный, а данные площадок — чужие и тяжёлые. Живут они
+# вне репозитория (TM_DATA_DIR в .env), здесь — страховка на случай, если
+# кто-то положил их рядом с кодом.
+data/
+raw/
+snapshots/
+dumps/
+*.parquet
+*.feather
+*.arrow
+*.csv.gz
+*.dump
+*.sql.gz
+*.db
+*.sqlite3
+# Образцы из 2–3 строк для тестов кладутся в tests/fixtures/ и в эти маски не попадают.
+!tests/fixtures/**
+
+# --- ЛОКАЛЬНОЕ ОКРУЖЕНИЕ ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# --- РАЗВЕДКА: клоны чужих репозиториев и их инвентарь (D:\razvedka-hx) ---
+razvedka/
+otchet/
+
+# --- ЛОГИ И ВРЕМЕННОЕ ---
+logs/
+*.log
+tmp/
+.DS_Store
+Thumbs.db
+
+# --- IDE ---
+# Общие настройки (.vscode/settings.json, tasks.json, extensions.json) в репозитории;
+# локальные переопределения — нет.
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+.idea/
+
+# --- CLAUDE ---
+# Локальные настройки харнесса не уезжают в общий репозиторий
+.claude/settings.local.json
+.claude/state/

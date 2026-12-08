@@ -1,0 +1,60 @@
+[project]
+name = "hx-am-tm"
+version = "0.1.0"
+description = "Миграция трендов: коридоры и лаги переходов явлений между странами, прогнозы с неизменяемым журналом."
+requires-python = ">=3.13"
+
+# Зависимости живут в requirements.txt с обоснованием каждой: новая
+# зависимость без причины в комментарии не принимается (TM-7).
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+# inventory.py — инструмент разведки, присланный владельцем как есть: ни линт, ни формат его не правят.
+extend-exclude = [".venv", "razvedka", "otchet", "inventory.py"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # порядок импортов
+    "UP",       # устаревшие конструкции
+    "B",        # ловушки bugbear
+    "SIM",      # упрощения
+    "RUF",      # правила самого ruff
+    "BLE",      # BLE001 — голый except Exception
+    "T20",      # print вне скриптов
+]
+ignore = [
+    "E501",     # длину строк держит форматтер
+
+    # Комментарии и документация по-русски (см. CLAUDE.md). Эти правила ловят
+    # кириллические буквы, похожие на латинские, и дают сплошной шум.
+    # Идентификаторы остаются латиницей — за этим следит ревью.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Скрипты — консольные утилиты, print в них по назначению.
+"scripts/*" = ["T20"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# Pyright — диагностика у помощника (плагин pyright-lsp) и в VS Code (Pylance).
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.14"
+typeCheckingMode = "basic"
+exclude = [".venv", "razvedka", "otchet"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+# Корень проекта в пути импорта: без этого `pytest` (как в CI) и
+# `python -m pytest` (как локально) могут вести себя по-разному.
+pythonpath = ["."]

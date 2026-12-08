@@ -1,0 +1,62 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Проверка (всё как в CI)",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Утечки", "Линт", "Карта модулей: сверка", "Тесты"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Тесты",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "pytest"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Линт",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "ruff", "check", "."],
+      "problemMatcher": []
+    },
+    {
+      "label": "Формат (ruff format)",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "ruff", "format", "."],
+      "problemMatcher": []
+    },
+    {
+      "label": "Среда: проверка (пакеты, данные, база, ключи)",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "scripts.check_env"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Утечки",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "scripts.check_leak"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Карта модулей: пересобрать",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "scripts.archmap"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Карта модулей: сверка",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["-m", "scripts.archmap", "--check"],
+      "problemMatcher": []
+    }
+  ]
+}

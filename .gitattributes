@@ -1,0 +1,25 @@
+# Разработка идёт на Windows, CI и сервер — на Linux. Без этого файла git отдаёт
+# в рабочую копию CRLF, и shell-скрипт падает с `bad interpreter: /bin/bash^M`,
+# а проверка «карта модулей не отстала» расходится между машинами на пустом месте.
+
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.toml  text eol=lf
+*.json  text eol=lf
+
+# Остаются на Windows
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Не трогать
+*.png     binary
+*.jpg     binary
+*.pdf     binary
+*.parquet binary
+*.xlsx    binary
