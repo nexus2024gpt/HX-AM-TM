@@ -63,7 +63,7 @@ class ManifestRow:
     """Одна запись манифеста: что случилось с одним днём."""
 
     day: str
-    status: str  # ok | missing_remote | error
+    status: str  # ok | missing_remote | empty_remote | error
     sha256: str = ""
     bytes: int = 0
     rows_total: int = 0
@@ -190,6 +190,17 @@ def ingest_day(client: httpx.Client, data_dir: Path, day: date, in_index: bool) 
             fetched_at=now,
             detail="404 при наличии в индексе",
         )
+    if not content.strip():
+        # Файл в индексе есть, но пустой (08.11.2026: 0 байт). Это отсутствие данных, а не день
+        # без просмотров (TM-5): отдельное состояние, повторный запуск перезапросит день.
+        return ManifestRow(
+            day=day.isoformat(),
+            status="empty_remote",
+            sha256=hashlib.sha256(content).hexdigest(),
+            bytes=len(content),
+            fetched_at=now,
+            detail="файл в индексе источника пуст",
+        )
     df, total, no_qid = parse_tsv(content)
     write_parquet_atomic(df, snapshot_path(data_dir, day))
     return ManifestRow(
@@ -208,7 +219,8 @@ def ingest_day(client: httpx.Client, data_dir: Path, day: date, in_index: bool) 
 def run(first: date, last: date, workers: int) -> int:
     settings = Settings.load()
     data_dir = settings.data_dir
-    done = {d for d, r in read_manifest(data_dir).items() if r.status == "ok"}
+    # «Готово» — только день с данными: пустой файл источника перезапрашивается (его могут дозалить).
+    done = {d for d, r in read_manifest(data_dir).items() if r.status == "ok" and r.rows_total > 0}
     with make_client(settings.user_agent) as client:
         index_html = fetch_bytes(client, BASE_URL)
         if index_html is None:

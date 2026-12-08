@@ -69,6 +69,13 @@ def test_day_missing_in_index_is_a_state_not_zero(tmp_path) -> None:
     assert not wm.snapshot_path(tmp_path, date(2023, 6, 19)).exists()
 
 
+def test_empty_file_is_a_state_not_an_empty_day(tmp_path) -> None:
+    client = client_returning(lambda req: httpx.Response(200, content=b""))
+    row = wm.ingest_day(client, tmp_path, date(2026, 11, 8), in_index=True)
+    assert row.status == "empty_remote" and row.rows_total == 0
+    assert not wm.snapshot_path(tmp_path, date(2026, 11, 8)).exists()
+
+
 def test_404_is_missing_remote_not_error(tmp_path) -> None:
     client = client_returning(lambda req: httpx.Response(404))
     assert (
