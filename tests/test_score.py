@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 from ledger import score as sc
 
@@ -73,3 +74,54 @@ def test_block_bootstrap_resamples_days_and_is_reproducible() -> None:
     assert a["lo"] <= a["skill"] <= a["hi"] and a["lo"] > 0
     same = sc.bootstrap_brier_skill(days, p_ref, p_ref, y, n_boot=50)
     assert same["skill"] == 0.0 and same["lo"] == 0.0 == same["hi"]
+
+
+# ---------- CRPS для лага ----------
+
+
+def test_crps_of_a_point_forecast_is_the_distance_in_days() -> None:
+    cdf = sc.empirical_cdf(np.array([5, 5, 5]))  # прогноз: лаг ровно 5 дней
+    assert np.allclose(sc.crps_discrete(cdf, np.array([5])), 0.0)
+    assert np.allclose(sc.crps_discrete(cdf, np.array([8])), 3.0)  # промах на 3 дня = 3 «ступеньки»
+    assert np.allclose(sc.crps_discrete(cdf, np.array([2])), 3.0)
+
+
+def test_empirical_cdf_is_monotone_and_ends_at_one() -> None:
+    cdf = sc.empirical_cdf(np.array([2, 3, 3, 9]))
+    assert cdf[0] == 0.0 and cdf[1] == 0.25 and cdf[2] == 0.75 and cdf[-1] == 1.0
+    assert np.all(np.diff(cdf) >= 0)
+
+
+def test_empirical_cdf_rejects_lags_outside_support() -> None:
+    import pytest
+
+    with pytest.raises(ValueError):
+        sc.empirical_cdf(np.array([0, 3]))
+    with pytest.raises(ValueError):
+        sc.empirical_cdf(np.array([sc.TAU_SUPPORT + 1]))
+
+
+def test_pair_specific_lag_distribution_beats_pooled_when_pairs_differ() -> None:
+    rng = np.random.default_rng(1)
+
+    def draw(a: str, b: str, centre: int, n: int) -> pd.DataFrame:
+        tau = np.clip(rng.normal(centre, 1.0, n).round(), 1, 16).astype(int)
+        return pd.DataFrame({"a": a, "b": b, "tau": tau})
+
+    train = pd.concat([draw("US", "GB", 3, 200), draw("BE", "UA", 9, 200), draw("DE", "FR", 5, 10)])
+    test = pd.concat([draw("US", "GB", 3, 100), draw("BE", "UA", 9, 100), draw("DE", "FR", 5, 5)])
+    r = sc.crps_tau(train, test)
+    assert r["skill"] > 0.3 and r["pairs_with_own_cdf"] == 2  # у DE → FR всего 10 строк < MIN_PAIR
+
+
+def test_crps_skill_is_zero_when_all_pairs_share_the_pooled_distribution() -> None:
+    rng = np.random.default_rng(2)
+    tau = rng.integers(2, 10, 400)
+    df = pd.DataFrame({"a": "US", "b": "GB", "tau": tau})
+    r = sc.crps_tau(df, df.iloc[:100])
+    assert abs(r["skill"]) < 1e-12  # единственная пара совпадает с общим распределением
+
+
+def test_skill_with_a_perfect_reference_does_not_divide_by_zero() -> None:
+    assert sc.skill(0.0, 0.0) == 0.0
+    assert sc.skill(0.1, 0.0) == float("-inf")

@@ -9,7 +9,7 @@
   подгонки закрыты к 30.04). Печатает меры. Отложенный период не читается. Для отладки кода; тут нельзя
   подбирать параметры и признаки (TM-8) — результат ни на что не влияет.
 - **`--official`** обучает на `split = train`, предсказывает `split = test` и пишет
-  `runs/<run_id>/predictions.parquet` (`qid, b, t0, y, tau, p_model, p_base1, p_base2, p_base3`),
+  `runs/<run_id>/predictions.parquet` (`qid, b, t0, a, y, tau, p_model, p_base1, p_base2, p_base3`),
   `run.json` (хэши входов, версия протокола, git-хэш, параметры, базовые уровни) и `model.json`
   (коэффициенты). **Меры на проверке здесь не считаются** — это отдельное действие по слову владельца.
   Нужно чистое git-дерево: прогон привязан к коммиту. Прогон с тем же `run_id` не перезаписывается:
@@ -85,7 +85,7 @@ def fit_and_predict(
     rows = sample[predict_mask]
     model = logit.fit(fit_rows)
     preds = bl.predict_all(rows, fit_rows, train_end)
-    out = rows[["qid", "b", "t0", "y", "tau"]].copy()
+    out = rows[["qid", "b", "t0", "a", "y", "tau"]].copy()
     out["p_model"] = model.predict(rows)
     for name, p in preds.items():
         out[name] = p
@@ -157,12 +157,18 @@ def official_run(data_dir: Path, key: str) -> Path:
     return out_dir
 
 
-def dev_validate(data_dir: Path, key: str) -> dict[str, float]:
-    """Отладочная проверка ВНУТРИ обучения: подгонка до 16.04.2024, проверка 01.05–17.12.2024."""
-    sample = load_sample(data_dir, key)
+def inner_masks(sample: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Маски отладочного разбиения ВНУТРИ обучения: подгонка (исходы закрыты к 30.04.2024) и проверка."""
     train = sample["split"] == "train"
     fit_mask = train & (sample["t0"] <= pd.Timestamp(INNER_END - timedelta(days=ft.HORIZON)))
     valid_mask = train & (sample["t0"] > pd.Timestamp(INNER_END))
+    return fit_mask, valid_mask
+
+
+def dev_validate(data_dir: Path, key: str) -> dict[str, float]:
+    """Отладочная проверка ВНУТРИ обучения: подгонка до 16.04.2024, проверка 01.05–17.12.2024."""
+    sample = load_sample(data_dir, key)
+    fit_mask, valid_mask = inner_masks(sample)
     preds, _ = fit_and_predict(sample, fit_mask, valid_mask, INNER_END)
     y = preds["y"].to_numpy()
     scores = {
