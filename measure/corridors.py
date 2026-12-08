@@ -129,6 +129,40 @@ def pair_stats(
     }  # fmt: skip
 
 
+def pair_trials(
+    ev_a: pd.DataFrame,
+    ev_b: pd.DataFrame,
+    ok_b: pd.Series,
+    train_first: date = TRAIN_FIRST,
+    train_end: date = TRAIN_END,
+) -> pd.DataFrame:
+    """Испытания пары A → B по дням: `day` (день A-события), `hit`, `tau` (лаг попадания, иначе NaN).
+
+    Те же испытания, что в `pair_stats`, но списком — из него `explain.features` берёт частоту
+    коридора **на любой момент** (только закрытые и подтверждённые испытания до него), чтобы признак
+    обучающей строки не видел её будущего. Испытание годится, если A-событие в обучении, окно B
+    [d + 1, d + 14] присутствует целиком и подтверждение B-события не позже конца обучения.
+    """
+    cal = ok_b.index
+    origin = cal[0]
+    last_start = pd.Timestamp(train_end - timedelta(days=tr.MAX_LAG + ev.CONFIRM_DAYS))
+    start_ok = ok_b.to_numpy() & (cal >= pd.Timestamp(train_first)) & (cal <= last_start)
+    cutoff = pd.Timestamp(train_end - timedelta(days=ev.CONFIRM_DAYS))
+    ea = ev_a.copy()
+    ea["i"] = (ea["day"].astype("datetime64[ns]") - origin).dt.days
+    ea = ea[(ea["i"] >= 0) & (ea["i"] < len(cal))]
+    ea = ea[start_ok[ea["i"].to_numpy()]][["qid", "day", "i"]]
+    eb = ev_b[ev_b["day"] <= cutoff][["qid", "day"]].copy()
+    eb["ib"] = (eb["day"].astype("datetime64[ns]") - origin).dt.days
+    hit = ea.merge(eb[["qid", "ib"]], on="qid")
+    lag = hit["ib"] - hit["i"]
+    hit = hit[(lag >= 1) & (lag <= tr.MAX_LAG)].assign(tau=lag).drop_duplicates(["qid", "i"])
+    out = ea.merge(hit[["qid", "i", "tau"]], on=["qid", "i"], how="left")
+    out["hit"] = out["tau"].notna()
+    out["tau"] = out["tau"].astype(float)
+    return out[["day", "hit", "tau"]].sort_values("day", ignore_index=True)
+
+
 def corridor_table(
     events: pd.DataFrame,
     eligible: pd.DataFrame,
