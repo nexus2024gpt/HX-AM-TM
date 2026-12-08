@@ -15,6 +15,11 @@
 Здесь нет ни путей, ни чтения данных: что и на каком периоде считать, решает вызывающий; на периоде
 проверки меры применяются один раз и по слову владельца (протокол §7).
 
+- **CRPS для лага τ** (мера «когда», протокол §8): прогноз — дискретное распределение лага; CRPS строки =
+  `Σ_k (F(k) − 1[τ ≤ k])²` по k = 1…`TAU_SUPPORT`. Прогноз модели — эмпирическое распределение лага среди
+  **обучающих** положительных строк той же пары (A, B), если их не меньше `MIN_PAIR`, иначе общее; базовый
+  уровень — общее распределение. Оценивается только на строках, где событие случилось (`y = 1`).
+
 @invariant: чистые функции; случайность только в бутстрепе и только с заданным зерном
 """
 
@@ -33,7 +38,13 @@ def brier(p: np.ndarray, y: np.ndarray) -> float:
 
 
 def skill(bs_model: float, bs_ref: float) -> float:
-    """Брайер-скилл против базового уровня: > 0 — модель лучше."""
+    """Скилл против базового уровня (Брайер, CRPS): > 0 — модель лучше.
+
+    Если у базового уровня потеря ровно 0, делить не на что: скилл 0 при такой же безупречной модели
+    и −∞ при худшей.
+    """
+    if bs_ref == 0.0:
+        return 0.0 if bs_model == 0.0 else float("-inf")
     return 1.0 - bs_model / bs_ref
 
 
@@ -114,3 +125,49 @@ def bootstrap_brier_skill(
     boots = 1.0 - sum_m[picks].sum(axis=1) / sum_r[picks].sum(axis=1)
     lo, hi = np.percentile(boots, [2.5, 97.5])
     return {"skill": float(point), "lo": float(lo), "hi": float(hi), "days": len(uniq)}
+
+
+#: Лаг от дня первого события до события в B: в данных 2–16 дней; 20 — с запасом.
+TAU_SUPPORT = 20
+#: Меньше обучающих положительных строк у пары — берётся общее распределение лага.
+MIN_PAIR = 30
+
+
+def empirical_cdf(values: np.ndarray, support: int = TAU_SUPPORT) -> np.ndarray:
+    """F(k) = доля значений ≤ k для k = 1…support; значения вне поддержки не допускаются."""
+    values = np.asarray(values, dtype=int)
+    if len(values) == 0:
+        raise ValueError("пустая выборка лагов")
+    if values.min() < 1 or values.max() > support:
+        raise ValueError(f"лаг вне поддержки 1…{support}")
+    counts = np.bincount(values, minlength=support + 1)[1:]
+    return np.cumsum(counts) / len(values)
+
+
+def crps_discrete(cdf: np.ndarray, tau: np.ndarray) -> np.ndarray:
+    """CRPS каждой строки: `cdf` — (строк × поддержка) или одномерный общий, `tau` — наблюдённые лаги."""
+    tau = np.asarray(tau, dtype=int)
+    k = np.arange(1, np.atleast_2d(cdf).shape[1] + 1)
+    outcome = (tau[:, None] <= k[None, :]).astype(float)
+    return ((np.atleast_2d(cdf) - outcome) ** 2).sum(axis=1)
+
+
+def crps_tau(train_pos: pd.DataFrame, test_pos: pd.DataFrame) -> dict[str, float]:
+    """CRPS лага: модель (по паре A → B) против общего распределения; строки — только с событием.
+
+    `train_pos` / `test_pos`: колонки `a`, `b`, `tau` (положительные строки обучения и проверки).
+    """
+    pooled = empirical_cdf(train_pos["tau"].to_numpy())
+    by_pair = {
+        key: empirical_cdf(g["tau"].to_numpy())
+        for key, g in train_pos.groupby(["a", "b"])
+        if len(g) >= MIN_PAIR
+    }
+    pair_rows = [
+        by_pair.get((a, b), pooled) for a, b in zip(test_pos["a"], test_pos["b"], strict=True)
+    ]
+    tau = test_pos["tau"].to_numpy()
+    model = float(crps_discrete(np.vstack(pair_rows), tau).mean())
+    base = float(crps_discrete(pooled, np.broadcast_to(tau, tau.shape)).mean())
+    return {"model": model, "baseline": base, "skill": skill(model, base), "n": len(test_pos),
+            "pairs_with_own_cdf": len(by_pair)}  # fmt: skip

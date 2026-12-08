@@ -143,6 +143,7 @@ def test_official_run_writes_predictions_and_audit_files(tmp_path, monkeypatch) 
         "qid",
         "b",
         "t0",
+        "a",
         "y",
         "tau",
         "p_model",
