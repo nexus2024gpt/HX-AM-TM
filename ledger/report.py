@@ -242,6 +242,65 @@ def dev_report(data_dir: Path, key: str) -> str:
     )
 
 
+def read_predictions(data_dir: Path, rid: str) -> tuple[str, pd.DataFrame]:
+    """Прогнозы прогона (только чтение) и порог θ из `run.json`."""
+    run_dir = data_dir / "runs" / rid
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    return run["theta"], pd.read_parquet(run_dir / "predictions.parquet")
+
+
+ADDED_AFTER_OPENING = (
+    "Добавлено **после открытия проверки** (ревью итога, §6 п. 2 и 4): более консервативная оценка "
+    "неопределённости и сравнение с жёсткой константой на уже оценённых прогнозах; вердикт не меняет, "
+    "модель и критерии не затронуты."
+)
+
+
+def hindsight_markdown(runs: dict[str, pd.DataFrame]) -> str:
+    """Таблица: скилл модели против константы «задним числом» (r(1 − r)), по порогам."""
+    out = [
+        ADDED_AFTER_OPENING,
+        "",
+        "| θ | частота цели r | r(1 − r) | Брайер б1 | Брайер модели | скилл против константы задним числом |",
+        "|---|---|---|---|---|---|",
+    ]
+    for key, preds in runs.items():
+        y = preds["y"].to_numpy()
+        h = sc.hindsight_constant_skill(preds["p_model"].to_numpy(), y)
+        b1 = sc.brier(preds["p_base1"].to_numpy(), y)
+        out.append(
+            f"| {key} | {h['rate']:.5%} | {h['brier_hindsight']:.6f} | {b1:.6f} | "
+            f"{h['brier_model']:.6f} | **{h['skill']:+.2%}** |"
+        )
+    return "\n".join(out)
+
+
+def weekly_markdown(
+    runs: dict[str, pd.DataFrame], scores: dict[str, dict], block_days: int = 7
+) -> str:
+    """Интервалы Брайер-скилла: блоки по дням (записаны при оценке) и по неделям (тот же бутстреп)."""
+    out = [
+        ADDED_AFTER_OPENING,
+        "",
+        f"| θ | базовый уровень | скилл | интервал, блок 1 день (при оценке) | интервал, блок {block_days} дн. | касается 0 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for key, preds in runs.items():
+        y = preds["y"].to_numpy()
+        days = preds["t0"].to_numpy()
+        for i, name in enumerate(BASELINES, 1):
+            daily = scores[key]["skill"][f"vs_{i}"]
+            wk = sc.bootstrap_brier_skill(
+                days, preds["p_model"].to_numpy(), preds[name].to_numpy(), y, block_days=block_days
+            )
+            touches = "ДА" if wk["lo"] <= 0 <= wk["hi"] else "нет"
+            out.append(
+                f"| {key} | {TITLES[name]} | {wk['skill']:+.4f} | [{daily['lo']:+.4f}; {daily['hi']:+.4f}] | "
+                f"[{wk['lo']:+.4f}; {wk['hi']:+.4f}] ({wk['days']} бл.) | {touches} |"
+            )
+    return "\n".join(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Оценка прогонов протокола 0001")
     mode = ap.add_mutually_exclusive_group(required=True)
@@ -250,6 +309,18 @@ def main(argv: list[str] | None = None) -> int:
         "--verdict", nargs="+", metavar="RUN_ID", help="run_id четырёх прогонов (по порогам)"
     )
     mode.add_argument("--dev", action="store_true", help="отчёт на обучении, файлы не пишутся")
+    mode.add_argument(
+        "--hindsight",
+        nargs="+",
+        metavar="RUN_ID",
+        help="скилл против константы задним числом (только чтение)",
+    )
+    mode.add_argument(
+        "--weekly",
+        nargs="+",
+        metavar="RUN_ID",
+        help="интервалы скилла блоками по неделям (только чтение)",
+    )
     ap.add_argument("--theta", choices=rn.KEYS, default="90")
     ap.add_argument("--out", help="файл для вердикта (с --verdict)")
     args = ap.parse_args(argv)
@@ -258,6 +329,16 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(dev_report(data_dir, args.theta) + "\n")
     elif args.run:
         sys.stdout.write(f"оценено: {score_run(data_dir, args.run)}\n")
+    elif args.hindsight:
+        runs = dict(read_predictions(data_dir, r) for r in args.hindsight)
+        sys.stdout.write(hindsight_markdown(runs) + "\n")
+    elif args.weekly:
+        runs = dict(read_predictions(data_dir, r) for r in args.weekly)
+        scores = {
+            k: json.loads((data_dir / "runs" / r / "scores.json").read_text(encoding="utf-8"))
+            for k, r in zip(runs, args.weekly, strict=True)
+        }
+        sys.stdout.write(weekly_markdown(runs, scores) + "\n")
     else:
         per_theta = {}
         for rid in args.verdict:

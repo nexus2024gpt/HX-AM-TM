@@ -15,6 +15,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from collect.config import Settings
@@ -81,11 +82,86 @@ def summary_markdown(samples: dict[str, pd.DataFrame]) -> str:
     return "\n".join(out)
 
 
+#: Граница «старых» и «новых» явлений по номеру QID (прокси возраста элемента Wikidata: чем больше номер,
+#: тем позже создан; Q100 000 000 — примерно 2020 год, точного соответствия номера дате у нас нет).
+#: **Зафиксирована 08.12.2026 до расчёта частоты цели** (ревью итога §6 п. 3); смотрелись только размеры групп.
+OLD_QID_BOUNDARY = 100_000_000
+#: Вторая граница, **по дате**: номер QID, до которого элементы Wikidata созданы до начала данных (06.02.2023).
+#: Найдена 08.12.2026 бисекцией по дате первой правки через Wikidata API (`action=query&prop=revisions`),
+#: **до расчёта частоты цели по этой границе**: Q116 690 596 создан 05.02.2023 22:36 UTC, Q116 691 130 — 06.02.2023
+#: 00:26 UTC. Берём 116 691 000 (середина окна ≈ 500 номеров, на долю строк не влияет). Номера не строго
+#: монотонны по времени (массовые заливки), поэтому граница приблизительна на сотни номеров.
+DATA_START_QID_BOUNDARY = 116_691_000
+
+
+def age_markdown(sample: pd.DataFrame, boundary: int = OLD_QID_BOUNDARY) -> str:
+    """Частота цели на обучении по месяцам t0 для «старых» (номер QID < границы) и «новых» явлений."""
+    tr = sample[sample["split"] == "train"]
+    number = tr["qid"].str.slice(1).astype("int64")
+    group = np.where(number < boundary, "старые", "новые")
+    month = tr["t0"].dt.strftime("%Y-%m")
+    t = (
+        tr.assign(group=group, month=month)
+        .groupby(["month", "group"])["y"]
+        .agg(rows="size", y="mean")
+        .unstack()
+    )
+    out = [f"Граница возраста: номер QID {fmt(boundary)} (меньше — «старые», не меньше — «новые»); зафиксирована до расчёта.",
+           "", "| месяц t0 | строк: старые | y: старые | строк: новые | y: новые | доля новых строк |",
+           "|---|---|---|---|---|---|"]  # fmt: skip
+    for m, r in t.iterrows():
+        share = r[("rows", "новые")] / (r[("rows", "новые")] + r[("rows", "старые")])
+        out.append(f"| {m} | {fmt(r[('rows', 'старые')])} | {r[('y', 'старые')]:.2%} | {fmt(r[('rows', 'новые')])} | "
+                   f"{r[('y', 'новые')]:.2%} | {share:.1%} |")  # fmt: skip
+    first, last = sorted(set(month))[:3], sorted(set(month))[-3:]
+    for title, months in (("первые три месяца", first), ("последние три месяца", last)):
+        part = t.loc[months]
+        rows_o, rows_n = part[("rows", "старые")].sum(), part[("rows", "новые")].sum()
+        y_o = (part[("rows", "старые")] * part[("y", "старые")]).sum() / rows_o
+        y_n = (part[("rows", "новые")] * part[("y", "новые")]).sum() / rows_n
+        out.append(f"\n{title.capitalize()} ({months[0]} … {months[-1]}): старые {y_o:.2%}, новые {y_n:.2%}; новых строк {rows_n / (rows_o + rows_n):.1%}.")  # fmt: skip
+    return "\n".join(out)
+
+
+def origin_markdown(sample: pd.DataFrame) -> str:
+    """Частота цели на обучении по кварталам: источник США и остальные (проверка смены состава)."""
+    tr = sample[sample["split"] == "train"]
+    quarter = tr["t0"].dt.to_period("Q").astype(str)
+    us = tr["a"] == "US"
+    g = tr.groupby([quarter, us])["y"].agg(rows="size", y="mean").unstack()
+    out = [
+        "| квартал t0 | доля строк с источником US | y: источник не US | y: источник US |",
+        "|---|---|---|---|",
+    ]
+    for q, r in g.iterrows():
+        n_us = r[("rows", True)]
+        n_other = r[("rows", False)]
+        share = "—" if pd.isna(n_us) else f"{n_us / (n_us + n_other):.0%}"
+        y_us = "—" if pd.isna(r[("y", True)]) else f"{r[('y', True)]:.2%}"
+        out.append(f"| {q} | {share} | {r[('y', False)]:.2%} | {y_us} |")
+    return "\n".join(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Сводка по выборке протокола 0001")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", help="markdown-файл со сводкой")
+    ap.add_argument(
+        "--age", action="store_true", help="печать таблицы по возрасту QID (θ = 90, обучение)"
+    )
+    ap.add_argument("--theta", choices=KEYS, default="90")
     args = ap.parse_args(argv)
     data_dir = Settings.load().data_dir
+    if args.age:
+        sample = load(data_dir, args.theta)
+        sys.stdout.write(f"θ = {args.theta}\n")
+        for boundary in (OLD_QID_BOUNDARY, DATA_START_QID_BOUNDARY):
+            sys.stdout.write(f"\n{age_markdown(sample, boundary)}\n")
+        sys.stdout.write(
+            f"\nСмена состава: источник США и остальные\n\n{origin_markdown(sample)}\n"
+        )
+        return 0
+    if not args.out:
+        ap.error("нужен --out или --age")
     samples = {k: s for k in KEYS if (s := load(data_dir, k)) is not None}
     Path(args.out).write_text(summary_markdown(samples) + "\n", encoding="utf-8", newline="\n")
     sys.stdout.write(f"записано {args.out}\n")

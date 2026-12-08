@@ -125,3 +125,54 @@ def test_crps_skill_is_zero_when_all_pairs_share_the_pooled_distribution() -> No
 def test_skill_with_a_perfect_reference_does_not_divide_by_zero() -> None:
     assert sc.skill(0.0, 0.0) == 0.0
     assert sc.skill(0.1, 0.0) == float("-inf")
+
+
+# ---------- константа задним числом и блоки бутстрепа ----------
+
+
+def test_hindsight_constant_skill_known_answers() -> None:
+    y = np.array([0] * 90 + [1] * 10)
+    const = np.full(100, 0.1)
+    h = sc.hindsight_constant_skill(const, y)
+    assert h["rate"] == 0.1 and abs(h["brier_hindsight"] - 0.09) < 1e-12
+    assert abs(h["skill"]) < 1e-12  # константа, равная частоте периода, против себя — ноль
+    perfect = sc.hindsight_constant_skill(y.astype(float), y)
+    assert perfect["skill"] == 1.0 and perfect["brier_model"] == 0.0
+
+
+def test_hindsight_constant_is_harder_than_a_miscalibrated_constant() -> None:
+    y = np.array([0] * 95 + [1] * 5)
+    p_model = np.where(y == 1, 0.2, 0.04)  # различает исходы, но калибровка смещена
+    off = np.full(100, 0.10)  # константа с неверным уровнем
+    ref_off = sc.skill(sc.brier(p_model, y), sc.brier(off, y))
+    ref_hind = sc.hindsight_constant_skill(p_model, y)["skill"]
+    assert ref_hind < ref_off  # против константы «в точку» выиграть труднее
+
+
+def test_weekly_blocks_are_wider_than_daily_on_autocorrelated_waves() -> None:
+    # волны длятся неделями; модель выигрывает только в волнах (в тишине совпадает с базой), поэтому скилл
+    # зависит от числа волновых недель в выборке — блоки по дням этой зависимости не видят
+    rng = np.random.default_rng(3)
+    n_weeks, per_day = 24, 40
+    wave = np.repeat(rng.random(n_weeks) < 0.35, 7)
+    days = np.repeat(pd.date_range("2025-01-01", periods=n_weeks * 7, freq="D").to_numpy(), per_day)
+    in_wave = np.repeat(wave, per_day)
+    y = (rng.random(len(days)) < np.where(in_wave, 0.30, 0.05)).astype(int)
+    p_ref = np.full(len(days), 0.05)
+    p_model = np.where(in_wave, 0.30, 0.05)
+    daily = sc.bootstrap_brier_skill(days, p_model, p_ref, y, n_boot=400)
+    weekly = sc.bootstrap_brier_skill(days, p_model, p_ref, y, n_boot=400, block_days=7)
+    assert abs(daily["skill"] - weekly["skill"]) < 1e-12  # точечная оценка не зависит от блока
+    assert weekly["days"] == n_weeks and daily["days"] == n_weeks * 7
+    assert (weekly["hi"] - weekly["lo"]) > 1.3 * (daily["hi"] - daily["lo"])
+
+
+def test_block_days_one_reproduces_the_default() -> None:
+    rng = np.random.default_rng(1)
+    days = np.repeat(np.arange(30), 20)
+    y = (rng.random(len(days)) < 0.1).astype(int)
+    a = sc.bootstrap_brier_skill(days, np.full(len(y), 0.09), np.full(len(y), 0.12), y, n_boot=100)
+    b = sc.bootstrap_brier_skill(
+        days, np.full(len(y), 0.09), np.full(len(y), 0.12), y, n_boot=100, block_days=1
+    )
+    assert a == b

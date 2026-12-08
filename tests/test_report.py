@@ -181,3 +181,15 @@ def test_dev_report_ignores_test_rows(tmp_path) -> None:
     flipped.to_parquet(ft.samples_dir(other) / "theta=90.parquet", index=False)
     assert rp.dev_report(other, "90") == first
     assert first.startswith("# [отладка внутри обучения] θ = 90")
+
+
+# ---------- таблицы «после открытия» ----------
+
+
+def test_hindsight_and_weekly_tables_are_marked_as_added_after_opening() -> None:
+    _, preds, _, out = scored()
+    h = rp.hindsight_markdown({"90": preds})
+    assert "после открытия проверки" in h and "| 90 |" in h and "r(1 − r)" in h
+    w = rp.weekly_markdown({"90": preds}, {"90": out})
+    assert "после открытия проверки" in w and w.count("| 90 |") == 3  # по строке на базовый уровень
+    assert "касается 0" in w and "nan" not in (h + w).lower()
