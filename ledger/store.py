@@ -2,7 +2,7 @@
 
     python -m ledger.store --migrate     # создать таблицы журнала в базе DATABASE_URL (повторно безопасно)
 
-Таблицы (`ledger/sql/001_journal.sql`): `forecasts` (прогноз, все базовые уровни, `source_max_day` — последний
+Таблицы (`ledger/sql/001_journal.sql`; журнал проверок — `002_checks.sql`, модуль `ledger.checks`): `forecasts` (прогноз, все базовые уровни, `source_max_day` — последний
 день в индексе источника в момент записи, `ex_ante` — прогноз записан до публикации дня t0 + 1), `outcomes`
 (исход прогноза, ровно один; `b_present` — страна B присутствовала всё окно цели), `processed_days` (день обработан, даже если прогнозов ноль). UPDATE, DELETE и
 TRUNCATE запрещает триггер. Ограничение: роль-владелец таблиц может снять триггер — защита от ошибки кода,
@@ -25,7 +25,8 @@ from psycopg import sql
 
 from collect.config import read_env
 
-MIGRATION = Path(__file__).resolve().parent / "sql" / "001_journal.sql"
+#: Миграции по номеру: 001 — прогнозы и функция запрета изменений, 002 — журнал проверок.
+MIGRATIONS = sorted((Path(__file__).resolve().parent / "sql").glob("[0-9][0-9][0-9]_*.sql"))
 FORECAST_COLUMNS = [
     "protocol", "model_ref", "code_sha", "theta", "qid", "a", "b", "d", "t0", "horizon_last",
     "p_model", "p_model_raw", "p_base1", "p_base2", "p_base3", "p_base4", "p_base5", "p_base6", "source_max_day",
@@ -45,7 +46,8 @@ def connect(schema: str | None = None) -> psycopg.Connection:
 
 
 def migrate(conn: psycopg.Connection) -> None:
-    conn.execute(MIGRATION.read_text(encoding="utf-8"))
+    for path in MIGRATIONS:
+        conn.execute(path.read_text(encoding="utf-8"))
     conn.commit()
 
 

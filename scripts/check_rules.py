@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import subprocess
 import sys
@@ -53,6 +54,12 @@ TESTS = "tests"
 #: Единый вход к модели (TM-3). Пока его нет, вызовов модели в коде быть не должно.
 LLM_ENTRY: tuple[str, ...] = ()
 LLM_CALL = re.compile(r"api\.deepseek\.com|chat/completions")
+
+#: Источники под печатью (seal/registry.py) и признак проверки печати в модуле, читающем их (TM-8).
+SEALED_SOURCES = re.compile(r"wikimedia_top_per_(?:country|project)|SOURCE_[BC]\b")
+SEAL_CALL = re.compile(r"\bcheck_(?:read|range)\(")
+#: Ступень «сбор» и сама печать читают названия и пишут файлы, а не просмотры.
+SEAL_EXEMPT = ("collect", "identity", "seal", "tests", "scripts")
 
 #: Тексты решений владельца, правка которых — «Правило вслух» (TM-10).
 RULE_FILES = ("CLAUDE.md",)
@@ -214,6 +221,76 @@ def check_rules_aloud() -> list[Finding]:
     return out
 
 
+def registered_measurers() -> list[tuple[str, str]]:
+    """(имя, файл) каждого класса с декоратором `register` в `measure/` — по разбору кода, без импорта."""
+    out = []
+    for path in sorted((ROOT / "measure").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            decorators = {
+                d.id if isinstance(d, ast.Name) else getattr(d, "attr", "")
+                for d in node.decorator_list
+            }
+            if "register" not in decorators:
+                continue
+            for stmt in node.body:
+                target = (
+                    getattr(stmt, "target", None) or (getattr(stmt, "targets", None) or [None])[0]
+                )
+                value = getattr(stmt, "value", None)
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "name"
+                    and isinstance(value, ast.Constant)
+                ):
+                    out.append((str(value.value), path.relative_to(ROOT).as_posix()))
+    return out
+
+
+def check_measurer_tests() -> list[Finding]:
+    """У каждого измерителя есть тесты на синтетике и на нуле (ADR-0007 П1)."""
+    tests = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted((ROOT / "tests").glob("test_*.py"))
+    )
+    out = []
+    for name, where in registered_measurers():
+        for suffix, what in (
+            ("recovers_known", "синтетике с известным ответом"),
+            ("null", "нулевых данных"),
+        ):
+            if f"def test_{name}_{suffix}(" not in tests:
+                out.append(
+                    Finding(
+                        "TM-9",
+                        where,
+                        f"измеритель «{name}» без теста на {what}",
+                        f"tests/: def test_{name}_{suffix}() — до применения к данным",
+                    )
+                )
+    return out
+
+
+def check_seal_readers() -> list[Finding]:
+    """Модуль анализа, называющий источник под печатью, проверяет печать (TM-8)."""
+    out = []
+    for rel in _py_files():
+        if rel.parts[0] in SEAL_EXEMPT:
+            continue
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        if SEALED_SOURCES.search(text) and not SEAL_CALL.search(text) and not ACK.search(text):
+            out.append(
+                Finding(
+                    "TM-8",
+                    rel.as_posix(),
+                    "читает источник под печатью без seal.check_read / check_range",
+                    "перед чтением просмотров — seal.registry.check_range(data_dir, источник, с, по)",
+                )
+            )
+    return out
+
+
 # ---------------------------------------------------------------- реестр
 
 RULES: tuple[Rule, ...] = (
@@ -252,15 +329,26 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "TM-8",
         BLOCK,
-        by="замки периодов (`p0002/lock.py`), границы данных (`p0002/bounds.py`, "
-        "`live/window.py`) и их тесты с мутациями",
-        status="частично: замка на B и C за 2021–2022 ещё нет",
+        by="замки периодов (`p0002/lock.py`), печати на данные (`seal/registry.py`), границы данных "
+        "(`p0002/bounds.py`, `live/window.py`) и их тесты с мутациями",
+    ),
+    Rule(
+        "TM-8",
+        WARN,
+        by="этот реестр: модуль анализа называет B или C и не зовёт проверку печати",
+        check=check_seal_readers,
     ),
     Rule(
         "TM-9",
         REVIEW,
         why="подгонку видно только сравнением протокола до расчёта с расчётом; держит "
         "протокол, записанный до прогона, и принятие владельцем",
+    ),
+    Rule(
+        "TM-9",
+        BLOCK,
+        by="этот реестр: измеритель `@register` без тестов `_recovers_known` и `_null`",
+        check=check_measurer_tests,
     ),
     Rule(
         "TM-10",
@@ -337,8 +425,9 @@ def main(argv: list[str]) -> int:
     acks = acknowledgements()
     by_level = {lvl: sum(r.level == lvl for r in RULES) for lvl in (BLOCK, WARN, REVIEW)}
     print(
-        f"итог: правил {len(RULES)} (валит {by_level[BLOCK]}, предупреждает {by_level[WARN]}, "
-        f"только ревью {by_level[REVIEW]}); нарушений {len(blocks)}, "
+        f"итог: правил {len({r.id for r in RULES})}, строк реестра {len(RULES)} (валит "
+        f"{by_level[BLOCK]}, предупреждает {by_level[WARN]}, только ревью {by_level[REVIEW]}); "
+        f"нарушений {len(blocks)}, "
         f"предупреждений {len(warns)}, признаний {len(acks)}"
     )
     if warns:
