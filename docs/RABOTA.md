@@ -84,6 +84,12 @@
 | `python -m seal.registry` | печати на данные и их состояние: B и C 2021–2022 — до протокола, резерв 2026 — никогда |
 | `python -m ledger.checks --families` | журнал проверок: число проверок по уровням и семействам — знаменатель поправки |
 | `measure/harness.py` | стенд измерителей: `@register`, без тестов `test_<имя>_recovers_known` и `test_<имя>_null` прогон красный (TM-9) |
+| `python -m world.panel` | панель по 57 странам охвата за 06.02.2023–31.12.2025 → `derived/world/panel` (уже собранные месяцы пропускаются) |
+| `python -m world.events` | события и эпизоды нового явления по охвату, пороги 90/200/500 → `derived/world/events` |
+| `python -m trends.registry` | реестр эпизодов: `t0_*` известно на старте, `out_*` — исход |
+| `python -m trends.card Q123` | карточка тренда: эпизоды и события по странам с лагами |
+| `python -m graph.build` | переходы внутри эпизодов и рёбра графа стран (описательно) |
+| `python -m graph.card DE` | карточка графа: сводка или узел; ребро — не коридор |
 | `python -m countries.visibility` | видимость стран в A по годам → `derived/countries/visibility.parquet` |
 | `python -m countries.card DE` | карточка страны или языкового узла (`ru`): видимость, источники, слои шаблона — «нет данных» названо |
 | `python -m scripts.check_env` | среда одной командой: пакеты, данные, база, ключи — только статусы |
