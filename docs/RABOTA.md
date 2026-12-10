@@ -92,6 +92,8 @@
 | `python -m graph.card DE` | карточка графа: сводка или узел; ребро — не коридор |
 | `python -m countries.visibility` | видимость стран в A по годам → `derived/countries/visibility.parquet` |
 | `python -m countries.card DE` | карточка страны или языкового узла (`ru`): видимость, источники, слои шаблона — «нет данных» названо |
+| `python -m scripts.check_sources` | реестр источников критериев страны: обращение к каждому (TM-12) и сборка `docs/ISTOCHNIKI.md`; полноту держит тест |
+| `python -m collect.google_trend_archive --download` | архив Google Trending Now, закреплённая версия 13.01.2026, сверка SHA-256 |
 | `python -m scripts.check_env` | среда одной командой: пакеты, данные, база, ключи — только статусы |
 | `scripts/guard.py` | хук до команды: не читать `.env` в вывод, не делать `push --force`; после правки — ruff |
 | `scripts/report_check.py` | хук конца ответа: отчёт о работе начинается строкой «Критерий:» (TM-13) |
