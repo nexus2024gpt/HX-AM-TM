@@ -5,7 +5,7 @@
 
 - Концепция: пока не в репозитории (решается отдельно)
 - Конвейер по шагам: [docs/PIPELINE.md](docs/PIPELINE.md)
-- Правила проекта: [CLAUDE.md](CLAUDE.md)
+- Правила проекта: [CLAUDE.md](CLAUDE.md); как идёт работа — [docs/RABOTA.md](docs/RABOTA.md); отложенное — [BACKLOG.md](BACKLOG.md)
 - Карта модулей (собирается из докстрингов): [docs/ARCHMAP.md](docs/ARCHMAP.md)
 - Решения (ADR): [DECISIONS/](DECISIONS/)
 

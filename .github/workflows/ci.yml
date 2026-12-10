@@ -44,6 +44,11 @@ jobs:
       - name: Карта модулей не отстала от кода
         run: python -m scripts.archmap --check
 
+      # Реестр правил (TM-11): свод ↔ реестр, карта работы, причины зависимостей. Без зависимостей.
+      # Проверка «Правило вслух» в неглубоком клоне пропускается — её держит pre-commit.
+      - name: Реестр правил
+        run: python -m scripts.check_rules
+
       # Данные и файлы ключей в индексе git (TM-4). Секреты по форме — в secrets.yml.
       - name: Данные и ключи не в git
         run: python -m scripts.check_leak

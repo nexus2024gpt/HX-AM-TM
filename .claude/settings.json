@@ -44,6 +44,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/report_check.py",
+            "timeout": 15
+          }
+        ]
+      }
     ]
   }
 }
