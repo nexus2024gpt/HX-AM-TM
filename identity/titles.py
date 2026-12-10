@@ -2,7 +2,7 @@
 
     python -m identity.titles        # все названия из снимков top-per-country, которых ещё нет в таблице
 
-`top-per-country` отдаёт название статьи, а не ключ Wikidata. Название переводится в QID запросом к API
+`top-per-country` и `top` по разделам отдают название статьи, а не ключ Wikidata. Название переводится в QID запросом к API
 раздела (`action=query&prop=pageprops&ppprop=wikibase_item&redirects=1`), по 50 названий за раз: API
 нормализует название, проходит перенаправление и возвращает `wikibase_item` итоговой страницы. Модель не
 участвует (TM-3): это детерминированный справочник Википедии.
@@ -92,10 +92,19 @@ def batches(items: list[str], size: int = BATCH) -> Iterable[list[str]]:
         yield items[i : i + size]
 
 
+def snapshot_files(data_dir: Path) -> list[Path]:
+    """Снимки источников с названиями статей: top-per-country и top по разделам."""
+    from collect import wikimedia_topproject as wp
+
+    return sorted(wt.snapshot_dir(data_dir).glob("date=*.parquet")) + sorted(
+        wp.snapshot_dir(data_dir).glob("date=*.parquet")
+    )
+
+
 def wanted_titles(data_dir: Path) -> pd.DataFrame:
-    """Уникальные (project, article) разделов Википедии из всех снимков top-per-country."""
+    """Уникальные (project, article) разделов Википедии из всех снимков с названиями."""
     seen = set()
-    for path in sorted(wt.snapshot_dir(data_dir).glob("date=*.parquet")):
+    for path in snapshot_files(data_dir):
         df = pd.read_parquet(path, columns=["project", "article"])
         df = df[df["project"].str.endswith(".wikipedia")]
         seen.update(zip(df["project"], df["article"], strict=True))

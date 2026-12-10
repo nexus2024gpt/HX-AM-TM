@@ -9,6 +9,7 @@
 - `collect/coverage.py` — Покрытие загруженных данных: по каждой стране и дню — сколько строк и какой минимум просмотров.
 - `collect/wikimedia.py` — Загрузчик дневных файлов Wikimedia `country_project_page` в parquet (шаги 1 и 3 метода, протокол 0001).
 - `collect/wikimedia_top.py` — Загрузчик второго источника: Wikimedia `top-per-country` — топ-1000 статей по стране и дню (протокол 0004).
+- `collect/wikimedia_topproject.py` — Загрузчик третьего варианта: Wikimedia `top` по языковому разделу — топ статей раздела за день (протокол 0004).
 
 ## experiments
 
