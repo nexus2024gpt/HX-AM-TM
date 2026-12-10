@@ -22,6 +22,7 @@ import argparse
 import json
 import logging
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -73,6 +74,23 @@ def read_manifest(data_dir: Path) -> dict[str, TopManifestRow]:
     return rows
 
 
+#: API под нагрузкой отвечает 404 и на существующие дни (замер 08–10.12.2026): 404 засчитывается как пропуск
+#: только после стольких повторов с паузой.
+NOT_FOUND_RETRIES = 3
+NOT_FOUND_PAUSE_S = 3.0
+
+
+def fetch_or_none(client, url: str) -> bytes | None:
+    """Как `wm.fetch_bytes`, но 404 перепроверяется: ложный 404 под нагрузкой не становится пропуском."""
+    for attempt in range(NOT_FOUND_RETRIES + 1):
+        content = wm.fetch_bytes(client, url)
+        if content is not None:
+            return content
+        if attempt < NOT_FOUND_RETRIES:
+            time.sleep(NOT_FOUND_PAUSE_S * (attempt + 1))
+    return None
+
+
 def parse(payload: bytes, country: str) -> pd.DataFrame:
     """Ответ API → строки (country_code, project, article, views_ceil, rank)."""
     items = json.loads(payload)["items"]
@@ -86,7 +104,7 @@ def ingest_day(client, data_dir: Path, day: date) -> TopManifestRow:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     frames, missing = [], []
     for cc in COUNTRIES:
-        content = wm.fetch_bytes(client, f"{BASE_URL}{cc}/all-access/{day:%Y/%m/%d}")
+        content = fetch_or_none(client, f"{BASE_URL}{cc}/all-access/{day:%Y/%m/%d}")
         if content is None:
             missing.append(cc)
         else:

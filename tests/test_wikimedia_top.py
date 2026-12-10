@@ -38,7 +38,22 @@ def test_missing_country_is_a_state_not_zero(tmp_path, monkeypatch) -> None:
         return None if cc in client.missing else payload(2)
 
     monkeypatch.setattr(wt.wm, "fetch_bytes", fetch)
+    monkeypatch.setattr(wt.time, "sleep", lambda s: None)
     row = wt.ingest_day(FakeClient({"NL"}), tmp_path, date(2022, 6, 1))
     assert row.status == "missing_countries" and row.missing == ["NL"] and row.countries == 7
     saved = pd.read_parquet(wt.snapshot_path(tmp_path, date(2022, 6, 1)))
     assert "NL" not in set(saved["country_code"]) and len(saved) == 14
+
+
+def test_false_404_is_retried(monkeypatch) -> None:
+    answers = iter([None, None, payload(1)])
+    monkeypatch.setattr(wt.wm, "fetch_bytes", lambda c, url: next(answers))
+    monkeypatch.setattr(wt.time, "sleep", lambda s: None)
+    assert wt.fetch_or_none(object(), "u") is not None
+
+
+def test_persistent_404_is_a_gap(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(wt.wm, "fetch_bytes", lambda c, url: calls.append(1))
+    monkeypatch.setattr(wt.time, "sleep", lambda s: None)
+    assert wt.fetch_or_none(object(), "u") is None and len(calls) == wt.NOT_FOUND_RETRIES + 1

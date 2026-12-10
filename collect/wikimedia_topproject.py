@@ -82,7 +82,7 @@ def ingest_day(client, data_dir: Path, day: date) -> wt.TopManifestRow:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     frames, missing = [], []
     for project in PROJECTS:
-        content = wm.fetch_bytes(client, f"{BASE_URL}{project}/all-access/{day:%Y/%m/%d}")
+        content = wt.fetch_or_none(client, f"{BASE_URL}{project}/all-access/{day:%Y/%m/%d}")
         if content is None:
             missing.append(project)
         else:
