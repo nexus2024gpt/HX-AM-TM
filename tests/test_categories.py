@@ -1,0 +1,81 @@
+"""Разметка категорий: приоритет опорных классов, смерть к старту, место, вид спорта, служебные страницы.
+
+СИНТЕТИЧЕСКИЕ ДАННЫЕ ДЛЯ ТЕСТОВ: свойства и предки классов собраны вручную.
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from trends import categories as tc
+
+
+def _claims(rows: list[tuple[str, str, str]]) -> pd.DataFrame:
+    return pd.DataFrame(rows, columns=["qid", "prop", "value"])
+
+
+ANCHORS = pd.DataFrame(
+    [
+        ("Qgame", "Q7889"),  # класс «мобильная игра» → видеоигра и программа
+        ("Qgame", "Q7397"),
+        ("Qcity", "Q486972"),
+        ("Q5", "Q5"),
+        ("Qlist", "Q13406463"),
+        ("Qteam", "Q43229"),  # организация без признака спорта
+        ("Qodd", None),
+    ],
+    columns=["cls", "anchor"],
+)
+
+EPISODES = pd.DataFrame(
+    {
+        "qid": ["Q1", "Q2", "Q3", "Q4", "Q5x", "Q6", "Q7"],
+        "episode_start": pd.to_datetime(["2024-03-10"] * 7),
+    }
+)
+
+CLAIMS = _claims(
+    [
+        ("Q1", "P31", "Qgame"),
+        ("Q2", "P31", "Qcity"),
+        ("Q3", "P31", "Q5"),
+        ("Q3", "P570", "2024-03-08T00:00:00Z"),  # умер за 2 дня до старта
+        ("Q4", "P31", "Q5"),
+        ("Q4", "P570", "2020-01-01T00:00:00Z"),  # давно — не «смерть»
+        ("Q5x", "P31", "Qlist"),
+        ("Q6", "P31", "Qteam"),
+        ("Q6", "P641", "Q2736"),  # вид спорта — спорт
+        ("Q7", "P31", "Qodd"),  # класс без опорных — не размечен
+    ]
+)
+
+
+def test_rules() -> None:
+    out = tc.label(EPISODES, CLAIMS, ANCHORS).set_index("qid")
+    assert out.loc["Q1", "category"] == tc.GAMES  # частное раньше общего
+    assert out.loc["Q2", "category"] == tc.NEWS and out.loc["Q2", "rule"] == "place"
+    assert out.loc["Q3", "category"] == tc.DEATHS and out.loc["Q3", "rule"] == "P570"
+    assert out.loc["Q4", "category"] == tc.PERSONS
+    assert out.loc["Q5x", "category"] == tc.SERVICE
+    assert out.loc["Q6", "category"] == tc.SPORT and out.loc["Q6", "rule"] == "P641"
+    assert pd.isna(out.loc["Q7", "category"]) and out.loc["Q7", "rule"] == "none"
+
+
+def test_coverage_excludes_service_pages() -> None:
+    share, dist = tc.coverage(tc.label(EPISODES, CLAIMS, ANCHORS))
+    assert share == 5 / 6  # из 6 несслужебных не размечен один
+    assert tc.SERVICE not in dist.index
+
+
+def test_death_after_start_is_not_known_at_t0() -> None:
+    claims = _claims([("Q3", "P31", "Q5"), ("Q3", "P570", "2024-03-12T00:00:00Z")])
+    out = tc.label(EPISODES[EPISODES["qid"] == "Q3"], claims, ANCHORS)
+    assert out.loc[0, "category"] == tc.PERSONS
+
+
+def test_anchor_list_is_consistent() -> None:
+    qids = [a for a, *_ in tc.ANCHORS]
+    assert len(qids) == len(set(qids))
+    used = {cat for _a, _l, cat, _e in tc.ANCHORS} - {tc.SERVICE, tc.PLACE}
+    assert used <= set(tc.CATEGORIES)
+    assert set(tc.CATEGORIES) - used == {tc.DEATHS}  # «смерть» — правило, а не класс

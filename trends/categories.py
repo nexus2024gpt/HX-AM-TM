@@ -1,0 +1,268 @@
+"""Разметка эпизодов: категория (15, ADR-0004 §4) и класс сущности по свойствам Wikidata (концепция §5.3; этап 3).
+
+    python -m trends.categories            # θ = 90: предки классов (докачка) и разметка подтверждённых эпизодов
+
+**Как.** Класс явления (P31) поднимается по «подклассу» (P279*) до опорных классов `ANCHORS`; категория —
+первый опорный класс по порядку списка (частное раньше общего: видеоигра раньше программы, катастрофа
+раньше события). Подписи опорных классов сверены с Wikidata 10.12.2026 (TM-12). Предки классов
+запрашиваются SPARQL и кэшируются (`derived/wikidata/class_anchors.parquet`).
+
+Правила вне классов:
+  - **смерть** — персона (Q5) с датой смерти (P570) в 7 днях до старта эпизода или в день старта: известно к t0;
+  - **место** — класс места; категории для мест в каноне нет. Допущение, записанное заранее: статья о месте
+    становится новым явлением из-за события в нём → «новости и события в мире». Метка правила `place`
+    позволяет проверить допущение выборкой;
+  - **служебная страница** Википедии (категория, неоднозначность, список) — не тренд, в долю размеченных не
+    входит и считается отдельно.
+
+Доля размеченных считается по подтверждённым эпизодам без служебных; цель этапа — ≥ 95 %. Ручная проверка
+выборки — отдельным шагом.
+
+@invariant: категория выводится только из свойств, не меняющихся во времени, и даты старта
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+
+from collect import wikimedia as wm
+from collect.config import Settings
+from trends import wikidata as wd
+from trends.registry import registry_path
+from world import scope
+
+log = logging.getLogger("trends.categories")
+
+NEWS = "новости и события в мире"
+DISASTER = "катастрофы, войны, кризисы"
+DEATHS = "смерти и юбилеи известных людей"
+POLITICS = "политика"
+SPORT = "спорт"
+SCREEN = "кино и сериалы"
+MUSIC = "музыка"
+PERSONS = "персоны и знаменитости"
+TECH = "технологии, продукты, бренды"
+GAMES = "игры"
+MEMES = "мемы, челленджи, интернет-культура"
+SCIENCE = "наука и здоровье"
+RELIGION = "религия и праздники"
+LIFESTYLE = "еда, мода, лайфстайл"
+HISTORY = "история и культура (статьи-«долгожители»)"
+CATEGORIES = (NEWS, DISASTER, DEATHS, POLITICS, SPORT, SCREEN, MUSIC, PERSONS, TECH, GAMES, MEMES, SCIENCE,
+              RELIGION, LIFESTYLE, HISTORY)  # fmt: skip
+SERVICE = "служебная"
+PLACE = "место"
+
+#: (опорный класс, подпись в Wikidata, категория, класс сущности) — порядок = приоритет.
+ANCHORS: tuple[tuple[str, str, str, str], ...] = (
+    ("Q4167836", "Wikimedia category", SERVICE, SERVICE),
+    ("Q4167410", "Wikimedia disambiguation page", SERVICE, SERVICE),
+    ("Q13406463", "Wikimedia list article", SERVICE, SERVICE),
+    ("Q3839081", "disaster", DISASTER, "событие"),
+    ("Q8065", "natural disaster", DISASTER, "событие"),
+    ("Q198", "war", DISASTER, "событие"),
+    ("Q350604", "armed conflict", DISASTER, "событие"),
+    ("Q178561", "battle", DISASTER, "событие"),
+    ("Q171558", "accident", DISASTER, "событие"),
+    ("Q2223653", "terrorist attack", DISASTER, "событие"),
+    ("Q44512", "epidemic", DISASTER, "событие"),
+    ("Q40231", "public election", POLITICS, "событие"),
+    ("Q43109", "referendum", POLITICS, "событие"),
+    ("Q273120", "protest", POLITICS, "событие"),
+    ("Q7278", "political party", POLITICS, "организация"),
+    ("Q49773", "social movement", POLITICS, "организация"),
+    ("Q7188", "government", POLITICS, "организация"),
+    ("Q820655", "statute", POLITICS, "понятие"),
+    ("Q13406554", "sports competition", SPORT, "событие"),
+    ("Q27020041", "sports season", SPORT, "событие"),
+    ("Q16510064", "sporting event", SPORT, "событие"),
+    ("Q12973014", "sports team", SPORT, "организация"),
+    ("Q476028", "association football club", SPORT, "организация"),
+    ("Q847017", "sports club", SPORT, "организация"),
+    ("Q349", "sport", SPORT, "понятие"),
+    ("Q7889", "video game", GAMES, "произведение"),
+    ("Q7058673", "video game series", GAMES, "произведение"),
+    ("Q11424", "film", SCREEN, "произведение"),
+    ("Q5398426", "television series", SCREEN, "произведение"),
+    ("Q15416", "television program", SCREEN, "произведение"),
+    ("Q21191270", "television series episode", SCREEN, "произведение"),
+    ("Q3464665", "television series season", SCREEN, "произведение"),
+    ("Q581714", "animated series", SCREEN, "произведение"),
+    ("Q24856", "film series", SCREEN, "произведение"),
+    ("Q1983062", "episode", SCREEN, "произведение"),
+    ("Q2431196", "audiovisual work", SCREEN, "произведение"),
+    ("Q105543609", "musical work/composition", MUSIC, "произведение"),
+    ("Q482994", "album", MUSIC, "произведение"),
+    ("Q134556", "single", MUSIC, "произведение"),
+    ("Q7366", "song", MUSIC, "произведение"),
+    ("Q215380", "musical group", MUSIC, "организация"),
+    ("Q2088357", "musical ensemble", MUSIC, "организация"),
+    ("Q868557", "music festival", MUSIC, "событие"),
+    ("Q1573906", "concert tour", MUSIC, "событие"),
+    ("Q2927074", "internet meme", MEMES, "понятие"),
+    ("Q12136", "disease", SCIENCE, "понятие"),
+    ("Q12140", "medication", SCIENCE, "продукт"),
+    ("Q11173", "chemical compound", SCIENCE, "понятие"),
+    ("Q16521", "taxon", SCIENCE, "понятие"),
+    ("Q6999", "astronomical object", SCIENCE, "понятие"),
+    ("Q40218", "spacecraft", SCIENCE, "продукт"),
+    ("Q2133344", "space mission", SCIENCE, "событие"),
+    ("Q7397", "software", TECH, "продукт"),
+    ("Q35127", "website", TECH, "продукт"),
+    ("Q17517", "mobile phone", TECH, "продукт"),
+    ("Q3231690", "car model", TECH, "продукт"),
+    ("Q431289", "brand", TECH, "продукт"),
+    ("Q2424752", "product", TECH, "продукт"),
+    ("Q783794", "company", TECH, "организация"),
+    ("Q4830453", "business", TECH, "организация"),
+    ("Q1445650", "holiday", RELIGION, "событие"),
+    ("Q2558684", "world day", RELIGION, "событие"),
+    ("Q9174", "religion", RELIGION, "понятие"),
+    ("Q178885", "deity", RELIGION, "понятие"),
+    ("Q43115", "saint", RELIGION, "персона"),
+    ("Q2095", "food", LIFESTYLE, "продукт"),
+    ("Q746549", "dish", LIFESTYLE, "продукт"),
+    ("Q40050", "drink", LIFESTYLE, "продукт"),
+    ("Q11460", "clothing", LIFESTYLE, "продукт"),
+    ("Q3024240", "historical country", HISTORY, "место"),
+    ("Q839954", "archaeological site", HISTORY, "место"),
+    ("Q7725634", "literary work", HISTORY, "произведение"),
+    ("Q47461344", "written work", HISTORY, "произведение"),
+    ("Q3305213", "painting", HISTORY, "произведение"),
+    ("Q838948", "work of art", HISTORY, "произведение"),
+    ("Q95074", "fictional character", HISTORY, "персона"),
+    ("Q15632617", "fictional human", HISTORY, "персона"),
+    ("Q196600", "media franchise", HISTORY, "произведение"),
+    ("Q7725310", "series of creative works", HISTORY, "произведение"),
+    ("Q17537576", "creative work", HISTORY, "произведение"),
+    ("Q2221906", "geographic location", PLACE, "место"),
+    ("Q486972", "human settlement", PLACE, "место"),
+    ("Q6256", "country", PLACE, "место"),
+    ("Q3624078", "sovereign state", PLACE, "место"),
+    ("Q1656682", "planned event", NEWS, "событие"),
+    ("Q1190554", "occurrence", NEWS, "событие"),
+    ("Q43229", "organization", NEWS, "организация"),
+    ("Q5", "human", PERSONS, "персона"),
+)
+PRIORITY = {anchor: i for i, (anchor, *_rest) in enumerate(ANCHORS)}
+DEATH_WINDOW_DAYS = 7
+CLASS_BATCH = 150
+
+
+def class_anchors_path(data_dir: Path) -> Path:
+    return wd.wikidata_dir(data_dir) / "class_anchors.parquet"
+
+
+def anchors_query(classes: list[str]) -> str:
+    values = " ".join(f"wd:{c}" for c in classes)
+    anchors = " ".join(f"wd:{a}" for a, *_ in ANCHORS)
+    return f"SELECT ?c ?a WHERE {{ VALUES ?c {{ {values} }} VALUES ?a {{ {anchors} }} ?c wdt:P279* ?a . }}"
+
+
+def fetch_class_anchors(data_dir: Path, classes: list[str]) -> pd.DataFrame:
+    """Предки классов среди опорных; докачка в кэш, у класса без опорных — строка с пустым `anchor`."""
+    path = class_anchors_path(data_dir)
+    cached = pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["cls", "anchor"])
+    todo = sorted(set(classes) - set(cached["cls"]))
+    settings = Settings.load()
+    frames = [cached]
+    with wm.make_client(settings.user_agent) as client:
+        for start in range(0, len(todo), CLASS_BATCH):
+            part = todo[start : start + CLASS_BATCH]
+            for attempt in range(wd.RETRIES):
+                resp = client.post(
+                    wd.ENDPOINT, data={"query": anchors_query(part), "format": "json"}
+                )
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    time.sleep(float(resp.headers.get("Retry-After", 0) or 0) or 10 * (attempt + 1))
+                    continue
+                resp.raise_for_status()
+                break
+            rows = [
+                (b["c"]["value"].rsplit("/", 1)[-1], b["a"]["value"].rsplit("/", 1)[-1])
+                for b in resp.json()["results"]["bindings"]
+            ]
+            found = pd.DataFrame(rows, columns=["cls", "anchor"])
+            missing = sorted(set(part) - set(found["cls"]))
+            frames += [found, pd.DataFrame({"cls": missing, "anchor": None})]
+            time.sleep(wd.GAP_S)
+            if (start // CLASS_BATCH) % 20 == 0:
+                log.info("классов %d из %d", min(start + CLASS_BATCH, len(todo)), len(todo))
+    table = pd.concat(frames, ignore_index=True).drop_duplicates()
+    wm.write_parquet_atomic(table, path)
+    return table
+
+
+def label(
+    episodes: pd.DataFrame, claims: pd.DataFrame, class_anchors: pd.DataFrame
+) -> pd.DataFrame:
+    """Категория и класс сущности для эпизодов (`qid, episode_start`) по свойствам и предкам классов."""
+    meta = {a: (cat, ent) for a, _lbl, cat, ent in ANCHORS}
+    p31 = claims.loc[claims["prop"] == "P31", ["qid", "value"]].rename(columns={"value": "cls"})
+    linked = p31.merge(class_anchors.dropna(subset=["anchor"]), on="cls")
+    linked["rank"] = linked["anchor"].map(PRIORITY)
+    best = linked.sort_values("rank").drop_duplicates("qid")[["qid", "anchor"]]
+    best["category"] = best["anchor"].map(lambda a: meta[a][0])
+    best["entity_class"] = best["anchor"].map(lambda a: meta[a][1])
+    out = episodes[["qid", "episode_start"]].merge(best, on="qid", how="left")
+    out["rule"] = out["anchor"].map(lambda a: "class" if isinstance(a, str) else "none")
+
+    sport = set(claims.loc[claims["prop"] == "P641", "qid"])
+    by_sport = (
+        out["qid"].isin(sport) & (out["entity_class"] != "персона") & (out["category"] != SERVICE)
+    )
+    out.loc[by_sport, ["category", "rule"]] = [SPORT, "P641"]
+
+    deaths = claims.loc[claims["prop"] == "P570", ["qid", "value"]]
+    deaths = deaths.assign(
+        died=pd.to_datetime(deaths["value"], errors="coerce", utc=True).dt.tz_localize(None)
+    )
+    out = out.merge(deaths.groupby("qid")["died"].max(), on="qid", how="left")
+    start = pd.to_datetime(out["episode_start"])
+    near = (out["died"] <= start) & (out["died"] >= start - pd.Timedelta(days=DEATH_WINDOW_DAYS))
+    is_person = out["anchor"] == "Q5"
+    out.loc[is_person & near, ["category", "rule"]] = [DEATHS, "P570"]
+
+    place = out["category"] == PLACE
+    out.loc[place, ["category", "rule"]] = [NEWS, "place"]
+    return out.drop(columns=["died"])
+
+
+def coverage(labelled: pd.DataFrame) -> tuple[float, pd.Series]:
+    """(доля размеченных без служебных, доли категорий)."""
+    real = labelled[labelled["category"] != SERVICE]
+    share = real["category"].notna().mean() if len(real) else 0.0
+    return float(share), real["category"].value_counts(normalize=True, dropna=False)
+
+
+def main(theta: int = 90) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    data_dir = Settings.load().data_dir
+    claims = pd.read_parquet(wd.wikidata_dir(data_dir) / "claims.parquet")
+    asked = set(pd.read_parquet(wd.wikidata_dir(data_dir) / "asked.parquet")["qid"])
+    anchors = fetch_class_anchors(
+        data_dir, sorted(claims.loc[claims["prop"] == "P31", "value"].unique())
+    )
+    episodes = pd.read_parquet(
+        registry_path(data_dir, theta), columns=["qid", "episode_start", "t0"]
+    )
+    episodes = episodes[episodes["t0"].notna() & episodes["qid"].isin(asked)]
+    labelled = label(episodes, claims, anchors)
+    out = scope.world_dir(data_dir) / "trends" / f"categories_theta={theta}.parquet"
+    wm.write_parquet_atomic(labelled, out)
+    share, dist = coverage(labelled)
+    sys.stdout.write(f"{out}: эпизодов {len(labelled)}; служебных {(labelled['category'] == SERVICE).mean():.1%}; "
+                     f"размечено {share:.1%}\n{dist.round(3).to_string()}\n")  # fmt: skip
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
