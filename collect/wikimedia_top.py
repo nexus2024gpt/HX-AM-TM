@@ -1,6 +1,7 @@
 """Загрузчик второго источника: Wikimedia `top-per-country` — топ-1000 статей по стране и дню (протокол 0004).
 
     python -m collect.wikimedia_top --from 2021-01-01 --to 2025-01-08 --workers 3
+    python -m collect.wikimedia_top --countries visible   # все полностью видимые страны (45, этап 1)
 
 Источник: `https://wikimedia.org/api/rest_v1/metrics/pageviews/top-per-country/{страна}/all-access/{гггг/мм/дд}`.
 Тот же трафик Википедии, что и `country_project_page`, но **другое качество данных**: только 1000 самых
@@ -12,6 +13,10 @@
 views_ceil, rank`), а в `manifest.jsonl` — по строке на день: статус, число стран с данными, строк, время. Страна
 без ответа (404) — состояние `missing_countries`, не ноль (TM-5). Повторный запуск дни `ok` пропускает.
 Название статьи → QID — отдельный шаг (`identity.titles`).
+
+**Дозагрузка** (этап 1 концепции, 10.12.2026): набор стран расширяется без правки собранного. Для дня
+читается, какие страны уже есть в файле; запрашиваются только недостающие, и файл переписывается атомарно —
+прежние строки остаются как были. День догружается, пока в нём нет всех запрошенных стран.
 
 @invariant: данные не правятся; запись parquet атомарна
 """
@@ -100,29 +105,52 @@ def parse(payload: bytes, country: str) -> pd.DataFrame:
     return df.astype({"views_ceil": "int64", "rank": "int32"})
 
 
-def ingest_day(client, data_dir: Path, day: date) -> TopManifestRow:
+def present_keys(path: Path, column: str) -> set[str]:
+    """Какие страны (разделы) уже лежат в файле дня."""
+    if not path.is_file():
+        return set()
+    return set(pd.read_parquet(path, columns=[column])[column].unique())
+
+
+def extend_day(client, path: Path, keys, column: str, url_for, parse_one) -> TopManifestRow:
+    """Догрузить в файл дня недостающие ключи; прежние строки не меняются. Общая часть B и C."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
+    have = present_keys(path, column)
     frames, missing = [], []
-    for cc in COUNTRIES:
-        content = fetch_or_none(client, f"{BASE_URL}{cc}/all-access/{day:%Y/%m/%d}")
+    for key in [k for k in keys if k not in have]:
+        content = fetch_or_none(client, url_for(key))
         if content is None:
-            missing.append(cc)
+            missing.append(key)
         else:
-            frames.append(parse(content, cc))
+            frames.append(parse_one(content, key))
     if frames:
-        wm.write_parquet_atomic(pd.concat(frames, ignore_index=True), snapshot_path(data_dir, day))
-    rows = sum(len(f) for f in frames)
+        old = [pd.read_parquet(path)] if have else []
+        wm.write_parquet_atomic(pd.concat(old + frames, ignore_index=True), path)
+    total = len(have) + len(frames)
+    rows = len(pd.read_parquet(path, columns=[column])) if total else 0
     status = "ok" if not missing else "missing_countries"
-    return TopManifestRow(day=day.isoformat(), status=status, countries=len(frames), rows=rows,
-                          missing=missing, fetched_at=now)  # fmt: skip
+    return TopManifestRow(day=path.stem.removeprefix("date="), status=status, countries=total,
+                          rows=rows, missing=missing, fetched_at=now)  # fmt: skip
 
 
-def run(first: date, last: date, workers: int) -> int:
+def ingest_day(client, data_dir: Path, day: date, countries=COUNTRIES) -> TopManifestRow:
+    return extend_day(
+        client, snapshot_path(data_dir, day), countries, "country_code",
+        lambda cc: f"{BASE_URL}{cc}/all-access/{day:%Y/%m/%d}", parse,
+    )  # fmt: skip
+
+
+def todo_days(days, path_for, keys, column: str) -> list[date]:
+    """Дни, в файлах которых есть не все запрошенные ключи."""
+    need = set(keys)
+    return [d for d in days if not need <= present_keys(path_for(d), column)]
+
+
+def run(first: date, last: date, workers: int, countries=COUNTRIES) -> int:
     settings = Settings.load()
     data_dir = settings.data_dir
-    done = {d for d, r in read_manifest(data_dir).items() if r.status == "ok"}
     days = [first + timedelta(n) for n in range((last - first).days + 1)]
-    todo = [d for d in days if d.isoformat() not in done]
+    todo = todo_days(days, lambda d: snapshot_path(data_dir, d), countries, "country_code")
     log.info(
         "дней %d, уже загружено %d, к загрузке %d", len(days), len(days) - len(todo), len(todo)
     )
@@ -139,7 +167,7 @@ def run(first: date, last: date, workers: int) -> int:
         def work(day: date) -> None:
             nonlocal failed
             try:
-                add(ingest_day(client, data_dir, day))
+                add(ingest_day(client, data_dir, day, countries))
             except Exception as exc:  # noqa: BLE001 — сбой дня записан, остальные идут дальше
                 failed += 1
                 add(TopManifestRow(day=day.isoformat(), status="error",
@@ -159,10 +187,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from", dest="first", type=date.fromisoformat, default=FIRST_DAY)
     ap.add_argument("--to", dest="last", type=date.fromisoformat, default=LAST_DAY)
     ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--countries", default=",".join(COUNTRIES),
+                    help="коды через запятую или visible — полностью видимые страны (countries.visibility)")  # fmt: skip
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    return run(args.first, args.last, max(1, min(args.workers, 4)))
+    if args.countries == "visible":
+        from world import scope
+
+        countries = scope.countries(Settings.load().data_dir, ("full",))
+    else:
+        countries = tuple(args.countries.split(","))
+    return run(args.first, args.last, max(1, min(args.workers, 4)), countries)
 
 
 if __name__ == "__main__":

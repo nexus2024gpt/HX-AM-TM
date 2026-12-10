@@ -33,6 +33,9 @@ PROTOCOL, NEVER = "protocol", "never"
 SOURCE_A = "wikimedia_country_project_page"
 SOURCE_B = "wikimedia_top_per_country"
 SOURCE_C = "wikimedia_top_per_project"
+#: Архив Google Trending Now (Urman, Hannák, Baumann; Hugging Face aurman/GoogleTrendArchive). Версии после
+#: 13.01.2026 содержат дни резерва — печать держит их и при чтении исходного файла (его 01–03.01.2026).
+SOURCE_GTA = "google_trend_archive"
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,7 @@ SEALS: tuple[Seal, ...] = (
     ),
     Seal(
         name="reserve-2026",
-        sources=frozenset({SOURCE_A, SOURCE_B, SOURCE_C}),
+        sources=frozenset({SOURCE_A, SOURCE_B, SOURCE_C, SOURCE_GTA}),
         first=date(2026, 1, 1),
         last=date(2026, 5, 31),
         opens_by=NEVER,

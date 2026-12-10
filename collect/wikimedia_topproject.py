@@ -1,6 +1,7 @@
 """Загрузчик третьего варианта: Wikimedia `top` по языковому разделу — топ статей раздела за день (протокол 0004).
 
     python -m collect.wikimedia_topproject --from 2021-01-01 --to 2025-01-08 --workers 1
+    python -m collect.wikimedia_topproject --projects all   # с языковыми узлами (этап 1)
 
 Источник: `https://wikimedia.org/api/rest_v1/metrics/pageviews/top/{раздел}/all-access/{гггг/мм/дд}`. Тот же трафик
 Википедии, но **география — по языку, а не по стране**: de.wikipedia — это Германия, Австрия и Швейцария; en —
@@ -42,6 +43,10 @@ PROJECTS = (
     "en.wikipedia",
     "nl.wikipedia",
 )
+#: Языковые узлы для невидимых стран (ADR-0007 П2; концепция §11.1): узел — язык, вывод о стране не делается.
+LANGUAGE_NODES = tuple(
+    f"{code}.wikipedia" for code in ("ru", "tr", "ar", "fa", "zh", "es", "pt", "ja", "it")
+)
 RESERVE = (date(2026, 1, 1), date(2026, 5, 31))
 
 
@@ -76,30 +81,21 @@ def parse(payload: bytes, project: str) -> pd.DataFrame:
     return df.astype({"views": "int64", "rank": "int32"})
 
 
-def ingest_day(client, data_dir: Path, day: date) -> wt.TopManifestRow:
+def ingest_day(client, data_dir: Path, day: date, projects=PROJECTS) -> wt.TopManifestRow:
     if RESERVE[0] <= day <= RESERVE[1]:
         raise ValueError(f"{day}: резерв итоговой проверки не запрашивается")
-    now = datetime.now(UTC).isoformat(timespec="seconds")
-    frames, missing = [], []
-    for project in PROJECTS:
-        content = wt.fetch_or_none(client, f"{BASE_URL}{project}/all-access/{day:%Y/%m/%d}")
-        if content is None:
-            missing.append(project)
-        else:
-            frames.append(parse(content, project))
-    if frames:
-        wm.write_parquet_atomic(pd.concat(frames, ignore_index=True), snapshot_path(data_dir, day))
-    status = "ok" if not missing else "missing_countries"
-    return wt.TopManifestRow(day=day.isoformat(), status=status, countries=len(frames),
-                             rows=sum(len(f) for f in frames), missing=missing, fetched_at=now)  # fmt: skip
+    return wt.extend_day(
+        client, snapshot_path(data_dir, day), projects, "project",
+        lambda p: f"{BASE_URL}{p}/all-access/{day:%Y/%m/%d}", parse,
+    )  # fmt: skip
 
 
-def run(first: date, last: date, workers: int) -> int:
+def run(first: date, last: date, workers: int, projects=PROJECTS) -> int:
     settings = Settings.load()
     data_dir = settings.data_dir
-    done = {d for d, r in read_manifest(data_dir).items() if r.status == "ok"}
     days = [first + timedelta(n) for n in range((last - first).days + 1)]
-    todo = [d for d in days if d.isoformat() not in done and not (RESERVE[0] <= d <= RESERVE[1])]
+    days = [d for d in days if not (RESERVE[0] <= d <= RESERVE[1])]
+    todo = wt.todo_days(days, lambda d: snapshot_path(data_dir, d), projects, "project")
     log.info("дней %d, к загрузке %d", len(days), len(todo))
     snapshot_dir(data_dir).mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
@@ -114,7 +110,7 @@ def run(first: date, last: date, workers: int) -> int:
         def work(day: date) -> None:
             nonlocal failed
             try:
-                add(ingest_day(client, data_dir, day))
+                add(ingest_day(client, data_dir, day, projects))
             except Exception as exc:  # noqa: BLE001 — сбой дня записан, повторный запуск его догрузит
                 failed += 1
                 add(wt.TopManifestRow(day=day.isoformat(), status="error",
@@ -134,10 +130,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from", dest="first", type=date.fromisoformat, default=wt.FIRST_DAY)
     ap.add_argument("--to", dest="last", type=date.fromisoformat, default=wt.LAST_DAY)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--projects", default=",".join(PROJECTS),
+                    help="разделы через запятую или all — прежние и языковые узлы")  # fmt: skip
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    return run(args.first, args.last, max(1, min(args.workers, 3)))
+    if args.projects == "all":
+        projects = PROJECTS + LANGUAGE_NODES
+    else:
+        projects = tuple(args.projects.split(","))
+    return run(args.first, args.last, max(1, min(args.workers, 3)), projects)
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ def test_open_without_protocol_refused(tmp_path: Path, key: str) -> None:
     assert not sr.is_open(tmp_path, sr.get("bc-2021-2022"))
 
 
-@pytest.mark.parametrize("source", [sr.SOURCE_A, sr.SOURCE_B, sr.SOURCE_C])
+@pytest.mark.parametrize("source", [sr.SOURCE_A, sr.SOURCE_B, sr.SOURCE_C, sr.SOURCE_GTA])
 def test_reserve_never_opens(tmp_path: Path, source: str) -> None:
     with pytest.raises(sr.SealedData):
         sr.open_seal(tmp_path, "reserve-2026", RECORD)
