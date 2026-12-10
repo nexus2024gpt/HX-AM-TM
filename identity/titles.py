@@ -22,8 +22,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,6 +36,10 @@ from identity import qid as qid_mod
 
 log = logging.getLogger("identity.titles")
 BATCH = 50
+#: Пауза между запросами и шаг нарастающей паузы при отказе (правила API Википедии: не торопиться).
+GAP_S = 0.2
+PAUSE_S = 5.0
+CHECKPOINT = 500
 
 
 def map_path(data_dir: Path) -> Path:
@@ -58,12 +62,29 @@ def resolve_payload(asked: list[str], payload: dict) -> dict[str, str | None]:
     return out
 
 
-def resolve_batch(client, project: str, titles: list[str]) -> dict[str, str | None]:
+class Throttled(RuntimeError):
+    """Раздел попросил подождать (429, 5xx или maxlag)."""
+
+
+def resolve_batch(client, project: str, titles: list[str], tries: int = 6) -> dict[str, str | None]:
+    """Одна пачка с повторами: 429 и 5xx ждут `Retry-After` (иначе нарастающую паузу), `maxlag` — тоже."""
     url = f"https://{project}.org/w/api.php"
-    resp = client.post(url, data={"action": "query", "prop": "pageprops", "ppprop": "wikibase_item", "redirects": 1,
-                                  "format": "json", "formatversion": 2, "maxlag": 5, "titles": "|".join(titles)})  # fmt: skip
-    resp.raise_for_status()
-    return resolve_payload(titles, resp.json())
+    data = {"action": "query", "prop": "pageprops", "ppprop": "wikibase_item", "redirects": 1,
+            "format": "json", "formatversion": 2, "maxlag": 5, "titles": "|".join(titles)}  # fmt: skip
+    for attempt in range(1, tries + 1):
+        resp = client.post(url, data=data)
+        wait = float(resp.headers.get("retry-after") or PAUSE_S * attempt)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            log.warning("%s: HTTP %d, пауза %.0f с", project, resp.status_code, wait)
+            time.sleep(wait)
+            continue
+        resp.raise_for_status()
+        payload = resp.json()
+        if payload.get("error", {}).get("code") == "maxlag":
+            time.sleep(wait)
+            continue
+        return resolve_payload(titles, payload)
+    raise Throttled(f"{project}: нет ответа после {tries} попыток")
 
 
 def batches(items: list[str], size: int = BATCH) -> Iterable[list[str]]:
@@ -72,15 +93,25 @@ def batches(items: list[str], size: int = BATCH) -> Iterable[list[str]]:
 
 
 def wanted_titles(data_dir: Path) -> pd.DataFrame:
-    """Уникальные (project, article) из всех снимков top-per-country."""
+    """Уникальные (project, article) разделов Википедии из всех снимков top-per-country."""
     seen = set()
     for path in sorted(wt.snapshot_dir(data_dir).glob("date=*.parquet")):
         df = pd.read_parquet(path, columns=["project", "article"])
+        df = df[df["project"].str.endswith(".wikipedia")]
         seen.update(zip(df["project"], df["article"], strict=True))
     return pd.DataFrame(sorted(seen), columns=["project", "article"])
 
 
-def run(data_dir: Path, user_agent: str, workers: int = 3) -> pd.DataFrame:
+def save(path: Path, have: pd.DataFrame, found: list[tuple], now: str) -> pd.DataFrame:
+    new = pd.DataFrame(found, columns=["project", "article", "qid"]).assign(resolved_at=now)
+    out = pd.concat([have, new], ignore_index=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    qid_mod.write_atomic(out, path)
+    return out
+
+
+def run(data_dir: Path, user_agent: str) -> pd.DataFrame:
+    """Сопоставить новые названия; таблица сохраняется каждые CHECKPOINT пачек (прерывание не теряет работу)."""
     path = map_path(data_dir)
     have = (
         pd.read_parquet(path)
@@ -97,26 +128,17 @@ def run(data_dir: Path, user_agent: str, workers: int = 3) -> pd.DataFrame:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     found: list[tuple[str, str, str | None]] = []
     with wm.make_client(user_agent) as client:
-
-        def work(job):
-            project, titles = job
+        for n, (project, titles) in enumerate(jobs, 1):
             try:
                 res = resolve_batch(client, project, titles)
-            except Exception as exc:  # noqa: BLE001 — пачка без ответа останется несопоставленной и будет повторена
-                log.warning("%s: %s", project, exc.__class__.__name__)
-                return []
-            return [(project, t, res.get(t)) for t in titles]
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            for n, part in enumerate(pool.map(work, jobs), 1):
-                found.extend(part)
-                if n % 500 == 0:
-                    log.info("пачек %d из %d", n, len(jobs))
-    new = pd.DataFrame(found, columns=["project", "article", "qid"]).assign(resolved_at=now)
-    out = pd.concat([have, new], ignore_index=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    qid_mod.write_atomic(out, path)
-    return out
+                found.extend((project, t, res.get(t)) for t in titles)
+            except Exception as exc:  # noqa: BLE001 — пачка без ответа не записывается и будет повторена следующим запуском
+                log.warning("%s: %s", project, exc)
+            time.sleep(GAP_S)
+            if n % CHECKPOINT == 0:
+                have, found = save(path, have, found, now), []
+                log.info("пачек %d из %d", n, len(jobs))
+    return save(path, have, found, now)
 
 
 def main() -> int:
