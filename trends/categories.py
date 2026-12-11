@@ -152,6 +152,8 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
 PRIORITY = {anchor: i for i, (anchor, *_rest) in enumerate(ANCHORS)}
 DEATH_WINDOW_DAYS = 7
 CLASS_BATCH = 150
+#: Пакетов между записями кэша: 20 × 150 = 3 000 классов — около двух минут работы службы.
+SAVE_EVERY = 20
 
 
 def class_anchors_path(data_dir: Path) -> Path:
@@ -164,38 +166,75 @@ def anchors_query(classes: list[str]) -> str:
     return f"SELECT ?c ?a WHERE {{ VALUES ?c {{ {values} }} VALUES ?a {{ {anchors} }} ?c wdt:P279* ?a . }}"
 
 
+def _ask_anchors(client, part: list[str]) -> list[tuple[str, str]] | None:
+    """Пары (класс, опорный предок) или None, если служба не дала целого ответа за все попытки.
+
+    WDQS при своём тайм-ауте отдаёт код 200 с оборванным JSON (11.12.2026: обрыв на 639 КБ) — это сбой
+    ответа, а не пустой результат.
+    """
+    for attempt in range(wd.RETRIES):
+        resp = client.post(wd.ENDPOINT, data={"query": anchors_query(part), "format": "json"})
+        if resp.status_code in (429, 500, 502, 503, 504):
+            time.sleep(float(resp.headers.get("Retry-After", 0) or 0) or 10 * (attempt + 1))
+            continue
+        resp.raise_for_status()
+        try:
+            bindings = resp.json()["results"]["bindings"]
+        except (ValueError, KeyError):
+            time.sleep(10 * (attempt + 1))
+            continue
+        return [
+            (b["c"]["value"].rsplit("/", 1)[-1], b["a"]["value"].rsplit("/", 1)[-1])
+            for b in bindings
+        ]
+    return None
+
+
+def _anchors_split(client, part: list[str]) -> tuple[list[pd.DataFrame], list[str]]:
+    """Ответ на пакет; при сбое пакет делится пополам. Класс без ответа — в `failed`, не в «без опорных» (TM-5)."""
+    rows = _ask_anchors(client, part)
+    time.sleep(wd.GAP_S)
+    if rows is None:
+        if len(part) == 1:
+            return [], part
+        mid = len(part) // 2
+        left, failed_l = _anchors_split(client, part[:mid])
+        right, failed_r = _anchors_split(client, part[mid:])
+        return left + right, failed_l + failed_r
+    found = pd.DataFrame(rows, columns=["cls", "anchor"])
+    missing = sorted(set(part) - set(found["cls"]))
+    return [found, pd.DataFrame({"cls": missing, "anchor": None})], []
+
+
 def fetch_class_anchors(data_dir: Path, classes: list[str]) -> pd.DataFrame:
-    """Предки классов среди опорных; докачка в кэш, у класса без опорных — строка с пустым `anchor`."""
+    """Предки классов среди опорных; докачка в кэш, у класса без опорных — строка с пустым `anchor`.
+
+    Кэш пишется каждые `SAVE_EVERY` пакетов: сбой посреди докачки не теряет спрошенное. Классы, на которые
+    служба так и не ответила, в кэш не попадают и спрашиваются при следующем запуске.
+    """
     path = class_anchors_path(data_dir)
     cached = pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["cls", "anchor"])
     todo = sorted(set(classes) - set(cached["cls"]))
     settings = Settings.load()
-    frames = [cached]
+    frames, failed = [cached], []
+
+    def save() -> pd.DataFrame:
+        table = pd.concat(frames, ignore_index=True).drop_duplicates()
+        wm.write_parquet_atomic(table, path)
+        return table
+
     with wm.make_client(settings.user_agent) as client:
-        for start in range(0, len(todo), CLASS_BATCH):
-            part = todo[start : start + CLASS_BATCH]
-            for attempt in range(wd.RETRIES):
-                resp = client.post(
-                    wd.ENDPOINT, data={"query": anchors_query(part), "format": "json"}
-                )
-                if resp.status_code in (429, 500, 502, 503, 504):
-                    time.sleep(float(resp.headers.get("Retry-After", 0) or 0) or 10 * (attempt + 1))
-                    continue
-                resp.raise_for_status()
-                break
-            rows = [
-                (b["c"]["value"].rsplit("/", 1)[-1], b["a"]["value"].rsplit("/", 1)[-1])
-                for b in resp.json()["results"]["bindings"]
-            ]
-            found = pd.DataFrame(rows, columns=["cls", "anchor"])
-            missing = sorted(set(part) - set(found["cls"]))
-            frames += [found, pd.DataFrame({"cls": missing, "anchor": None})]
-            time.sleep(wd.GAP_S)
-            if (start // CLASS_BATCH) % 20 == 0:
-                log.info("классов %d из %d", min(start + CLASS_BATCH, len(todo)), len(todo))
-    table = pd.concat(frames, ignore_index=True).drop_duplicates()
-    wm.write_parquet_atomic(table, path)
-    return table
+        for n, start in enumerate(range(0, len(todo), CLASS_BATCH), 1):
+            got, bad = _anchors_split(client, todo[start : start + CLASS_BATCH])
+            frames += got
+            failed += bad
+            if n % SAVE_EVERY == 0:
+                save()
+                log.info("классов %d из %d; без ответа %d", min(start + CLASS_BATCH, len(todo)),
+                         len(todo), len(failed))  # fmt: skip
+    if failed:
+        log.warning("без ответа службы %d классов — спросить повторным запуском", len(failed))
+    return save()
 
 
 def label(

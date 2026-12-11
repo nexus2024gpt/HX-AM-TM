@@ -79,3 +79,21 @@ def test_anchor_list_is_consistent() -> None:
     used = {cat for _a, _l, cat, _e in tc.ANCHORS} - {tc.SERVICE, tc.PLACE}
     assert used <= set(tc.CATEGORIES)
     assert set(tc.CATEGORIES) - used == {tc.DEATHS}  # «смерть» — правило, а не класс
+
+
+def test_failed_batch_splits_and_unanswered_class_is_not_empty(monkeypatch) -> None:
+    """Пакет без целого ответа делится пополам; класс, на который служба не ответила, — не «без опорных»."""
+    monkeypatch.setattr(tc.wd, "GAP_S", 0)
+
+    def ask(_client, part: list[str]):
+        if "Qbad" in part:
+            return None  # оборванный ответ на любой пакет с Qbad
+        return [(c, "Q5") for c in part if c == "Qh"]
+
+    monkeypatch.setattr(tc, "_ask_anchors", ask)
+    frames, failed = tc._anchors_split(None, ["Qh", "Qx", "Qbad", "Qy"])
+    table = pd.concat(frames, ignore_index=True)
+    assert failed == ["Qbad"]
+    assert "Qbad" not in set(table["cls"])
+    assert set(table.loc[table["anchor"].isna(), "cls"]) == {"Qx", "Qy"}
+    assert table.loc[table["cls"] == "Qh", "anchor"].tolist() == ["Q5"]
