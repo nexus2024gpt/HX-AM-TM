@@ -101,8 +101,19 @@ def claims_at(client: httpx.Client, qid: str, day: pd.Timestamp) -> dict[str, se
     revisions = page.get("revisions")
     if not revisions:
         return None
-    entity = json.loads(revisions[0]["slots"]["main"]["content"])
-    claims = entity.get("claims", {})
+    return parse_entity(json.loads(revisions[0]["slots"]["main"]["content"]))
+
+
+def parse_entity(entity: dict) -> dict[str, set[str]] | None:
+    """Свойства из JSON элемента; перенаправление (элемент слит с другим) — None, как «не было».
+
+    Пустые утверждения Wikidata хранит как `[]`, а не `{}` (пустой массив PHP; замер 11.12.2026).
+    """
+    if "redirect" in entity:
+        return None
+    claims = entity.get("claims") or {}
+    if not isinstance(claims, dict):
+        claims = {}
     return {prop: best_values(claims.get(prop, [])) for prop in wd.PROPS}
 
 

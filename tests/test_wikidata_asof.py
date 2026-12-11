@@ -41,3 +41,8 @@ def test_compare_and_summary() -> None:
     )  # Q1 получил P27 после t0; Q3 на t0 не было — не в доле
     assert s.loc["P17", "доля_расхождения"] == 0.0
     assert not table.loc[table["qid"] == "Q3", "existed"].any()
+
+
+def test_empty_claims_list_and_redirect() -> None:
+    assert wa.parse_entity({"id": "Q1", "claims": []}) == {p: set() for p in wa.wd.PROPS}
+    assert wa.parse_entity({"entity": "Q1", "redirect": "Q2"}) is None
