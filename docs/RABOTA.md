@@ -81,7 +81,7 @@
 | `python -m scripts.check_rules` | реестр правил: чем защищено каждое, находки, признания (TM-11) |
 | `python -m scripts.check_leak` | данные и ключи в индексе git (TM-4); в pre-commit и CI |
 | `python -m scripts.archmap` | карта модулей из докстрингов (TM-6); `--check` — в pre-commit и CI |
-| `python -m seal.registry` | печати на данные и их состояние: B и C 2021–2022 — до протокола, резерв 2026 — никогда |
+| `python -m seal.registry` | печати на данные и их состояние: B и C 2021–2022 и с 01.06.2026 — до протокола, резерв 2026 — никогда |
 | `python -m ledger.checks --families` | журнал проверок: число проверок по уровням и семействам — знаменатель поправки |
 | `measure/harness.py` | стенд измерителей: `@register`, без тестов `test_<имя>_recovers_known` и `test_<имя>_null` прогон красный (TM-9) |
 | `python -m world.panel` | панель по 57 странам охвата за 06.02.2023–31.12.2025 → `derived/world/panel` (уже собранные месяцы пропускаются) |

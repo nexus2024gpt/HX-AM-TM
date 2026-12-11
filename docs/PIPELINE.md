@@ -279,7 +279,7 @@ Wikidata → многоязычные эмбеддинги → DeepSeek чере
 
 | этап | модули | вход → выход | проверка | состояние |
 |---|---|---|---|---|
-| 1. данные | `collect/wikimedia_top.py`, `collect/wikimedia_topproject.py`, `identity/titles.py`; печать B/C 2021–2022 — `seal/registry.py` | API Wikimedia → снимки B (45 стран), C (15 разделов), QID | доля сопоставленных QID; печать `bc-2021-2022` до протокола | **идёт дозагрузка**: B — 45 стран на части дней (на 10.12: 361 из 1 469), C — 15 разделов на части дней; печать есть |
+| 1. данные | `collect/wikimedia_top.py`, `collect/wikimedia_topproject.py`, `identity/titles.py`; печати B/C 2021–2022 и с 01.06.2026 — `seal/registry.py` | API Wikimedia → снимки B (45 стран), C (15 разделов), QID | доля сопоставленных QID; печати `bc-2021-2022` и `bc-2026-06` до протокола | **идёт дозагрузка**: B — 45 стран на части дней (на 10.12: 361 из 1 469), C — 15 разделов на части дней; печать есть |
 | 1. Trending Now | `collect/google_trend_archive.py`, `identity/trend_strings.py` | архив GoogleTrendArchive (сверка SHA) → parquet без резерва; строки → QID только точным совпадением | `tests/test_google_trend_archive.py`, `tests/test_trend_strings.py` | **есть**: 7 565 255 строк, 125 стран; тождество — после полного словаря |
 | 1. мембрана | `collect/membrane.py` | IODA, OONI → отключения и блокировки по странам | `tests/test_membrane.py` | **есть**: IODA 37 078 событий, OONI 145 396 строк |
 | 1. сопоставимость A и B | протокол 0004 (перерабатывается) | A и B на пересечении 06.02.2023–08.01.2025 → расхождения | — | черновик, PR #18 |

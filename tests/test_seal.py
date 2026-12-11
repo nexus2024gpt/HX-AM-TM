@@ -56,4 +56,26 @@ def test_reserve_never_opens(tmp_path: Path, source: str) -> None:
     for day in (date(2026, 1, 1), date(2026, 5, 31)):
         with pytest.raises(sr.SealedData):
             sr.check_read(tmp_path, source, day)
-    sr.check_read(tmp_path, source, date(2026, 6, 1))
+    if source in (
+        sr.SOURCE_A,
+        sr.SOURCE_GTA,
+    ):  # A с 01.06.2026 — живой журнал; B и C — под bc-2026-06
+        sr.check_read(tmp_path, source, date(2026, 6, 1))
+
+
+@pytest.mark.parametrize("source", [sr.SOURCE_B, sr.SOURCE_C])
+@pytest.mark.parametrize("day", [date(2026, 6, 1), date(2026, 12, 10), date(2030, 1, 1)])
+def test_bc_from_june_2026_sealed_including_future(tmp_path: Path, source: str, day: date) -> None:
+    with pytest.raises(sr.SealedData):
+        sr.check_read(tmp_path, source, day)
+
+
+def test_bc_june_2026_opens_separately(tmp_path: Path) -> None:
+    sr.open_seal(tmp_path, "bc-2026-06", RECORD)
+    sr.check_read(tmp_path, sr.SOURCE_B, date(2026, 9, 1))
+    with pytest.raises(sr.SealedData):  # набор 2021–2022 остаётся закрытым
+        sr.check_read(tmp_path, sr.SOURCE_B, date(2022, 6, 1))
+    sr.check_read(tmp_path, sr.SOURCE_A, date(2026, 9, 1))
+    sr.check_range(
+        tmp_path, sr.SOURCE_B, date(2023, 1, 1), date(2025, 12, 31)
+    )  # между наборами — свободно
