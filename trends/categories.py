@@ -173,6 +173,34 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q101352", "family name", PERSONS, "имя"),
     ("Q12308941", "male given name", PERSONS, "имя"),
     ("Q11879590", "female given name", PERSONS, "имя"),
+    # Второй круг 11.12.2026 (размечено 93,5 %): частые классы хвоста, подписи сверены в тот же день. Слишком
+    # общие («concept», «aspect», «term», «method») не берутся — категория по ним была бы наугад.
+    ("Q577", "year", NEWS, "год"),
+    ("Q47018478", "calendar month of a given year", NEWS, "год"),
+    ("Q12909644", "political ideology", POLITICS, "понятие"),
+    ("Q2135465", "legal term or legal concept", POLITICS, "понятие"),
+    ("Q107359024", "class of election", POLITICS, "понятие"),
+    ("Q11862829", "academic discipline", SCIENCE, "понятие"),
+    ("Q65943", "theorem", SCIENCE, "понятие"),
+    ("Q24034552", "mathematical concept", SCIENCE, "понятие"),
+    ("Q112826905", "class of anatomical entity", SCIENCE, "понятие"),
+    ("Q22988604", "mythological Greek character", RELIGION, "персонаж"),
+    ("Q2239243", "mythical creature", RELIGION, "персонаж"),
+    ("Q23847174", "religious concept", RELIGION, "понятие"),
+    ("Q167270", "trademark", TECH, "бренд"),
+    ("Q23866334", "motorcycle model", TECH, "продукт"),
+    ("Q15057021", "engine model", TECH, "продукт"),
+    ("Q124078422", "weapon type", TECH, "продукт"),
+    ("Q10929058", "product model", TECH, "продукт"),
+    ("Q1288568", "modern language", HISTORY, "язык"),
+    ("Q33742", "natural language", HISTORY, "язык"),
+    ("Q33384", "dialect", HISTORY, "язык"),
+    ("Q223393", "literary genre", HISTORY, "понятие"),
+    ("Q3062294", "Latin phrase", HISTORY, "понятие"),
+    ("Q113813711", "coin type", HISTORY, "понятие"),
+    ("Q11415657", "professional name", PERSONS, "имя"),
+    ("Q820477", "mine", PLACE, "место"),
+    ("Q618123", "geographical feature", PLACE, "место"),
     ("Q811979", "built structure", PLACE, "место"),
     ("Q728937", "railway line", PLACE, "место"),
     ("Q2221906", "geographic location", PLACE, "место"),
@@ -373,6 +401,55 @@ def anchors_from_graph(graph: pd.DataFrame, classes: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["cls", "anchor"])
 
 
+#: Пакет в wbgetentities — предел API (50 идентификаторов).
+ENTITY_BATCH = 50
+API = "https://www.wikidata.org/w/api.php"
+
+
+def redirects_path(data_dir: Path) -> Path:
+    return wd.wikidata_dir(data_dir) / "redirects.parquet"
+
+
+def resolve_redirects(data_dir: Path, qids: list[str]) -> dict[str, str]:
+    """QID → цель перенаправления (элемент слит с другим); спрошенные кэшируются, не-перенаправления — пустая цель."""
+    path = redirects_path(data_dir)
+    cached = pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["qid", "target"])
+    todo = sorted(set(qids) - set(cached["qid"]))
+    frames = [cached]
+    settings = Settings.load()
+    with wm.make_client(settings.user_agent) as client:
+        for start in range(0, len(todo), ENTITY_BATCH):
+            part = todo[start : start + ENTITY_BATCH]
+            params = {
+                "action": "wbgetentities",
+                "ids": "|".join(part),
+                "props": "info",
+                "format": "json",
+            }
+            for attempt in range(wd.RETRIES):
+                try:
+                    resp = client.get(API, params=params)
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        time.sleep(
+                            float(resp.headers.get("Retry-After", 0) or 0) or 5 * (attempt + 1)
+                        )
+                        continue
+                    resp.raise_for_status()
+                    entities = resp.json()["entities"]
+                    break
+                except (httpx.TransportError, ValueError, KeyError):
+                    time.sleep(5 * (attempt + 1))
+            else:
+                log.warning("пакет без ответа (%d QID) — спросить повторным запуском", len(part))
+                continue
+            rows = [(q, entities.get(q, {}).get("redirects", {}).get("to")) for q in part]
+            frames.append(pd.DataFrame(rows, columns=["qid", "target"]))
+            time.sleep(wd.GAP_S / 5)
+    table = pd.concat(frames, ignore_index=True).drop_duplicates("qid")
+    wm.write_parquet_atomic(table, path)
+    return table.dropna(subset=["target"]).set_index("qid")["target"].to_dict()
+
+
 def label(
     episodes: pd.DataFrame, claims: pd.DataFrame, class_anchors: pd.DataFrame
 ) -> pd.DataFrame:
@@ -423,6 +500,22 @@ def main(theta: int = 90) -> int:
     data_dir = Settings.load().data_dir
     claims = pd.read_parquet(wd.wikidata_dir(data_dir) / "claims.parquet")
     asked = set(pd.read_parquet(wd.wikidata_dir(data_dir) / "asked.parquet")["qid"])
+    # Перенаправление (элемент слит с другим) размечается по свойствам цели (11.12.2026: 6 из 50 голых — такие).
+    redirects = resolve_redirects(data_dir, sorted(asked - set(claims["qid"])))
+    missing = sorted(set(redirects.values()) - set(claims["qid"]))
+    if missing:
+        with wm.make_client(Settings.load().user_agent) as client:
+            got = [
+                wd.fetch(client, missing[i : i + wd.BATCH])
+                for i in range(0, len(missing), wd.BATCH)
+            ]
+        claims = pd.concat([claims, *got], ignore_index=True)
+    moved = pd.DataFrame({"src": list(redirects), "qid": list(redirects.values())}).merge(
+        claims, on="qid"
+    )
+    claims = pd.concat(
+        [claims, moved.drop(columns="qid").rename(columns={"src": "qid"})], ignore_index=True
+    )
     # Явление без P31 — само класс (у него P279): размечается по своим предкам, правило «P279» (11.12.2026: у
     # 42 421 из 85 181 неразмеченного эпизода θ90 нет P31, это понятия вроде «кинематографический приём»).
     with_p31 = set(claims.loc[claims["prop"] == "P31", "qid"])
