@@ -114,3 +114,22 @@ def test_broken_connection_is_retried_not_raised(monkeypatch) -> None:
 
     assert tc._ask_anchors(Client(), ["Q1"]) is None
     assert Client.calls == tc.wd.RETRIES
+
+
+def test_anchors_from_graph_closure_with_cycle() -> None:
+    """Предки по прямым родителям: сам класс, цепочка, цикл P279 не зацикливает; без опорных — пусто."""
+    graph = pd.DataFrame(
+        [
+            ("Qmob", "Qgame"),
+            ("Qgame", "Q7889"),
+            ("Q7889", "Qsoft"),
+            ("Qsoft", "Qgame"),
+            ("Qlone", None),
+        ],
+        columns=["cls", "parent"],
+    )
+    out = tc.anchors_from_graph(graph, ["Qmob", "Q5", "Qlone"])
+    got = {c: set(g["anchor"].dropna()) for c, g in out.groupby("cls")}
+    assert got["Qmob"] == {"Q7889"}
+    assert got["Q5"] == {"Q5"}  # сам класс — опорный
+    assert got["Qlone"] == set()

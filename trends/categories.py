@@ -243,6 +243,102 @@ def fetch_class_anchors(data_dir: Path, classes: list[str]) -> pd.DataFrame:
     return save()
 
 
+#: Пакет классов в запросе прямых родителей: запрос без замыкания P279* лёгкий, 400 — как у `trends.wikidata`.
+PARENT_BATCH = 400
+
+
+def parents_path(data_dir: Path) -> Path:
+    return wd.wikidata_dir(data_dir) / "class_parents.parquet"
+
+
+def parents_query(classes: list[str]) -> str:
+    values = " ".join(f"wd:{c}" for c in classes)
+    return f"SELECT ?c ?p WHERE {{ VALUES ?c {{ {values} }} ?c wdt:P279 ?p . }}"
+
+
+def _ask_parents(client, part: list[str]) -> list[tuple[str, str]] | None:
+    for attempt in range(wd.RETRIES):
+        try:
+            resp = client.post(wd.ENDPOINT, data={"query": parents_query(part), "format": "json"})
+        except httpx.TransportError:
+            time.sleep(10 * (attempt + 1))
+            continue
+        if resp.status_code in (429, 500, 502, 503, 504):
+            time.sleep(float(resp.headers.get("Retry-After", 0) or 0) or 10 * (attempt + 1))
+            continue
+        resp.raise_for_status()
+        try:
+            bindings = resp.json()["results"]["bindings"]
+        except (ValueError, KeyError):
+            time.sleep(10 * (attempt + 1))
+            continue
+        return [
+            (b["c"]["value"].rsplit("/", 1)[-1], b["p"]["value"].rsplit("/", 1)[-1])
+            for b in bindings
+        ]
+    return None
+
+
+def superclass_graph(data_dir: Path, classes: list[str]) -> pd.DataFrame:
+    """Прямые родители (P279) всех классов и их предков — обход по уровням с кэшем (cls, parent; пусто — корень)."""
+    path = parents_path(data_dir)
+    graph = pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["cls", "parent"])
+    settings = Settings.load()
+    frontier = sorted(set(classes) - set(graph["cls"]))
+    level = 0
+    with wm.make_client(settings.user_agent) as client:
+        while frontier:
+            level += 1
+            frames = [graph]
+            for start in range(0, len(frontier), PARENT_BATCH):
+                part = frontier[start : start + PARENT_BATCH]
+                rows = _ask_parents(client, part)
+                if rows is None:
+                    log.warning(
+                        "уровень %d: пакет без ответа (%d классов) — спросить повторным запуском",
+                        level,
+                        len(part),
+                    )
+                    continue
+                got = pd.DataFrame(rows, columns=["cls", "parent"])
+                roots = sorted(set(part) - set(got["cls"]))
+                frames += [got, pd.DataFrame({"cls": roots, "parent": None})]
+                time.sleep(wd.GAP_S)
+            graph = pd.concat(frames, ignore_index=True).drop_duplicates()
+            wm.write_parquet_atomic(graph, path)
+            known = set(graph["cls"])
+            frontier = sorted(set(graph["parent"].dropna()) - known)
+            log.info(
+                "уровень %d: классов в графе %d, новых родителей %d",
+                level,
+                len(known),
+                len(frontier),
+            )
+    return graph
+
+
+def anchors_from_graph(graph: pd.DataFrame, classes: list[str]) -> pd.DataFrame:
+    """(cls, anchor) — опорные среди самого класса и всех его предков; класс без опорных — пустой `anchor`.
+
+    Обход в ширину от каждого класса со своим множеством посещённых: циклы P279 в Wikidata обход не зацикливают.
+    """
+    parents = graph.dropna(subset=["parent"]).groupby("cls")["parent"].agg(list).to_dict()
+    anchor_set = {a for a, *_ in ANCHORS}
+    rows = []
+    for cls in classes:
+        seen, stack, found = {cls}, [cls], set()
+        while stack:
+            node = stack.pop()
+            if node in anchor_set:
+                found.add(node)
+            for parent in parents.get(node, ()):
+                if parent not in seen:
+                    seen.add(parent)
+                    stack.append(parent)
+        rows += [(cls, a) for a in sorted(found)] or [(cls, None)]
+    return pd.DataFrame(rows, columns=["cls", "anchor"])
+
+
 def label(
     episodes: pd.DataFrame, claims: pd.DataFrame, class_anchors: pd.DataFrame
 ) -> pd.DataFrame:
@@ -293,9 +389,9 @@ def main(theta: int = 90) -> int:
     data_dir = Settings.load().data_dir
     claims = pd.read_parquet(wd.wikidata_dir(data_dir) / "claims.parquet")
     asked = set(pd.read_parquet(wd.wikidata_dir(data_dir) / "asked.parquet")["qid"])
-    anchors = fetch_class_anchors(
-        data_dir, sorted(claims.loc[claims["prop"] == "P31", "value"].unique())
-    )
+    classes = sorted(claims.loc[claims["prop"] == "P31", "value"].unique())
+    anchors = anchors_from_graph(superclass_graph(data_dir, classes), classes)
+    wm.write_parquet_atomic(anchors, class_anchors_path(data_dir))
     episodes = pd.read_parquet(
         registry_path(data_dir, theta), columns=["qid", "episode_start", "t0"]
     )
