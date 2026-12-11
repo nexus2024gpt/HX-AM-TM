@@ -133,3 +133,30 @@ def test_anchors_from_graph_closure_with_cycle() -> None:
     assert got["Qmob"] == {"Q7889"}
     assert got["Q5"] == {"Q5"}  # сам класс — опорный
     assert got["Qlone"] == set()
+
+
+def test_resolve_redirects_caches_and_maps(monkeypatch, tmp_path) -> None:
+    """Перенаправление → цель; не-перенаправление кэшируется пустой целью и повторно не спрашивается."""
+    import httpx
+
+    monkeypatch.setattr(tc.wd, "wikidata_dir", lambda _d: tmp_path)
+    monkeypatch.setattr(tc.time, "sleep", lambda _s: None)
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ids = request.url.params["ids"].split("|")
+        calls.append(ids)
+        ent = {
+            q: ({"redirects": {"from": q, "to": "Q999"}} if q == "Q1" else {"id": q}) for q in ids
+        }
+        return httpx.Response(200, json={"entities": ent})
+
+    monkeypatch.setattr(
+        tc.wm, "make_client", lambda _ua: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    monkeypatch.setattr(
+        tc.Settings, "load", classmethod(lambda cls: type("S", (), {"user_agent": "t"})())
+    )
+    assert tc.resolve_redirects(tmp_path, ["Q1", "Q2"]) == {"Q1": "Q999"}
+    assert tc.resolve_redirects(tmp_path, ["Q1", "Q2"]) == {"Q1": "Q999"}
+    assert calls == [["Q1", "Q2"]]  # второй раз — из кэша
