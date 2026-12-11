@@ -20,7 +20,9 @@ TM-5). Исход `y` — явление пришло в B за 1–14 дней 
 
 **Внешние** (канал, концепция §6.2): `ext_corridor` — логит частоты переходов «страна старта → B» за период
 частот, сжатой к общей эмпирическим Байесом (сила сжатия — методом моментов по разбросу пар, не «на глаз»,
-TM-2); у общего старта — наибольшая по странам старта; `ext_contig` — страна старта — сосед B по P47.
+TM-2); у общего старта — наибольшая по странам старта; `ext_contig` — страна старта — сосед B по P47;
+`ext_language` — языковая близость старта и B (пересечение профилей потребления Википедии за 2023,
+`countries.language_profile`; у общего старта — наибольшая).
 
 Прирост — `measure.info_gain`, три сравнения: I2 сверх базы; внешние сверх базы; I2 сверх базы и внешних
 (К13: несёт ли внутреннее информацию сверх внешнего). Блоки бутстрепа — недели t0.
@@ -44,6 +46,7 @@ import numpy as np
 import pandas as pd
 
 from collect.config import read_env
+from countries import language_profile as lp
 from countries import links as cl
 from measure import harness
 from measure.info_gain import GainData
@@ -61,7 +64,7 @@ TEST_FROM = date(2025, 1, 1)
 LINK_PROPS = ("P17", "P27", "P495")
 BASE_COLS = ("base_target", "t0_n_countries", "log_views")
 I2_COLS = ("i2_own", "i2_neighbor")
-EXT_COLS = ("ext_corridor", "ext_contig")
+EXT_COLS = ("ext_corridor", "ext_contig", "ext_language")
 
 
 def sample_path(data_dir: Path, theta: int) -> Path:
@@ -139,8 +142,12 @@ def shrink(k: np.ndarray, n: np.ndarray) -> np.ndarray:
     return (k + strength * m) / (n + strength)
 
 
-def add_external(table: pd.DataFrame, neigh: dict[str, set[str]]) -> pd.DataFrame:
-    """`ext_corridor` (частоты пар — только из строк периода частот) и `ext_contig`; ставит `role`."""
+def add_external(
+    table: pd.DataFrame,
+    neigh: dict[str, set[str]],
+    lang: dict[tuple[str, str], float] | None = None,
+) -> pd.DataFrame:
+    """`ext_corridor` (частоты пар — только из строк периода частот), `ext_contig`, `ext_language`; ставит `role`."""
     out = table.copy()
     out["role"] = role(out)
     pairs = out.assign(start=out["t0_countries"].str.split(",")).explode("start")
@@ -150,9 +157,13 @@ def add_external(table: pd.DataFrame, neigh: dict[str, set[str]]) -> pd.DataFram
     keys = list(zip(pairs["start"], pairs["target"], strict=True))
     pairs["corr"] = [rate.get(key, prior) for key in keys]
     pairs["contig"] = [s in neigh.get(b, set()) for s, b in keys]
-    agg = pairs.groupby(level=0).agg(corr=("corr", "max"), contig=("contig", "max"))
+    pairs["language"] = [(lang or {}).get(key, 0.0) for key in keys]
+    agg = pairs.groupby(level=0).agg(
+        corr=("corr", "max"), contig=("contig", "max"), language=("language", "max")
+    )
     out["ext_corridor"] = _logit(agg["corr"].to_numpy())
     out["ext_contig"] = agg["contig"].astype(int).to_numpy()
+    out["ext_language"] = agg["language"].to_numpy(float)
     return out
 
 
@@ -216,7 +227,8 @@ def main(argv: list[str] | None = None) -> int:
         wd.wikidata_dir(data_dir) / "claims.parquet", filters=[("prop", "in", LINK_PROPS)]
     )
     neigh = cl.neighbors(links)
-    table = add_external(add_i2(table, claims, cl.country_qids(links), neigh), neigh)
+    lang = lp.closeness(pd.read_parquet(lp.profile_path(data_dir)))
+    table = add_external(add_i2(table, claims, cl.country_qids(links), neigh), neigh, lang)
     path = sample_path(data_dir, args.theta)
     path.parent.mkdir(parents=True, exist_ok=True)
     table.to_parquet(path, index=False)

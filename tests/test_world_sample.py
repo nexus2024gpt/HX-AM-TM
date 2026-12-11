@@ -52,9 +52,10 @@ def test_external_rates_use_only_feature_period() -> None:
         "qid": ["Q1", "Q2", "Q3"], "t0": pd.to_datetime(["2023-05-01", "2024-05-01", "2025-05-01"]),
         "t0_countries": ["DE", "DE", "DE"], "target": ["FR", "FR", "FR"], "y": [0, 1, 1],
     })  # fmt: skip
-    out = ws.add_external(table, {"FR": {"DE"}})
+    out = ws.add_external(table, {"FR": {"DE"}}, {("DE", "FR"): 0.2})
     assert out["role"].tolist() == ["feature", "train", "test"]
     assert (
         out["ext_corridor"].nunique() == 1
     )  # частота пары — из одной строки 2023 (y = 0), исходы 2024–25 не входят
     assert out["ext_contig"].tolist() == [1, 1, 1]
+    assert out["ext_language"].tolist() == [0.2, 0.2, 0.2]
