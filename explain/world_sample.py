@@ -202,18 +202,30 @@ def shrink(k: np.ndarray, n: np.ndarray) -> np.ndarray:
     return (k + strength * m) / (n + strength)
 
 
+def corridor_rates(table: pd.DataFrame) -> tuple[pd.Series, float]:
+    """Частоты пар «старт → цель» по строкам периода частот, сжатые эмпирическим Байесом; и общая частота."""
+    feat = table[role(table) == "feature"]
+    pairs = feat.assign(start=feat["t0_countries"].str.split(",")).explode("start")
+    agg = pairs.groupby(["start", "target"])["y"].agg(["sum", "count"])
+    rate = pd.Series(shrink(agg["sum"].to_numpy(), agg["count"].to_numpy()), index=agg.index)
+    return rate, float(agg["sum"].sum() / agg["count"].sum())
+
+
 def add_external(
     table: pd.DataFrame,
     neigh: dict[str, set[str]],
     lang: dict[tuple[str, str], float] | None = None,
+    rates: tuple[pd.Series, float] | None = None,
 ) -> pd.DataFrame:
-    """`ext_corridor` (частоты пар — только из строк периода частот), `ext_contig`, `ext_language`; ставит `role`."""
+    """`ext_corridor`, `ext_contig`, `ext_language`; ставит `role`.
+
+    Частоты пар — из строк периода частот самой таблицы или готовые (`rates`, например из выборки К13 для базы
+    случаев).
+    """
     out = table.copy()
     out["role"] = role(out)
+    rate, prior = rates if rates is not None else corridor_rates(out)
     pairs = out.assign(start=out["t0_countries"].str.split(",")).explode("start")
-    feat = pairs[pairs["role"] == "feature"].groupby(["start", "target"])["y"].agg(["sum", "count"])
-    rate = pd.Series(shrink(feat["sum"].to_numpy(), feat["count"].to_numpy()), index=feat.index)
-    prior = feat["sum"].sum() / feat["count"].sum()
     keys = list(zip(pairs["start"], pairs["target"], strict=True))
     pairs["corr"] = [rate.get(key, prior) for key in keys]
     pairs["contig"] = [s in neigh.get(b, set()) for s, b in keys]
