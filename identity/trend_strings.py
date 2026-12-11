@@ -14,6 +14,10 @@ QID — строка остаётся без тождества (`ambiguous`), �
 сам тренд — «raiders vs chiefs» уходил в регбийный клуб Chiefs, «bomb cyclone» — в фильм; главное явление
 угадано примерно в 5 из 25. Точность правила «сама строка» — `PRECISION_NOTE`.
 
+**Служебные страницы не принимаются** (замер 10.12.2026: страница неоднозначности — главный источник ошибок): у
+совпавших QID дотягивается P31 (только у них, кэш `gta_p31.parquet`), и совпадение со страницей неоднозначности,
+категорией или списком Википедии получает правило `service` без тождества.
+
 Словарь растёт со сборами B и C: прогон повторяется, таблица пересобирается целиком.
 
 @invariant: модель не вызывается; неоднозначное совпадение не принимается
@@ -28,7 +32,8 @@ from pathlib import Path
 import pandas as pd
 
 from collect import wikimedia as wm
-from collect.config import read_env
+from collect.config import Settings, read_env
+from trends import wikidata as wd
 
 #: Точность по ручной проверке выборки (обновляется вместе с замером).
 PRECISION_NOTE = (
@@ -77,6 +82,39 @@ def match(trends: pd.DataFrame, lookup: dict[str, str], ambiguous: set[str]) -> 
     )
 
 
+#: Служебные классы Википедии: неоднозначность, категория, список (как служебные в `trends.categories`).
+SERVICE_CLASSES = frozenset({"Q4167410", "Q4167836", "Q13406463"})
+
+
+def p31_of(data_dir: Path, qids: list[str]) -> pd.DataFrame:
+    """P31 для QID (кэш `derived/titles/gta_p31.parquet`; спрошенные без P31 — строка с пустым значением)."""
+    path = data_dir / "derived" / "titles" / "gta_p31.parquet"
+    cached = pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["qid", "value"])
+    todo = sorted(set(qids) - set(cached["qid"]))
+    frames = [cached]
+    with wm.make_client(Settings.load().user_agent) as client:
+        for start in range(0, len(todo), wd.BATCH):
+            part = todo[start : start + wd.BATCH]
+            got = wd.fetch(client, part, ("P31",))[["qid", "value"]]
+            frames += [
+                got,
+                pd.DataFrame({"qid": sorted(set(part) - set(got["qid"])), "value": None}),
+            ]
+    table = pd.concat(frames, ignore_index=True).drop_duplicates()
+    wm.write_parquet_atomic(table, path)
+    return table
+
+
+def drop_service(table: pd.DataFrame, p31: pd.DataFrame) -> pd.DataFrame:
+    """Совпадение со служебной страницей — без тождества, правило `service`."""
+    service = set(p31.loc[p31["value"].isin(SERVICE_CLASSES), "qid"])
+    hit = table["qid"].isin(service)
+    out = table.copy()
+    out.loc[hit, "rule"] = "service"
+    out.loc[hit, "qid"] = None
+    return out
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -90,6 +128,7 @@ def main() -> int:
     )
     uniq = gta.drop_duplicates("trends")
     table = match(uniq, lookup, ambiguous)
+    table = drop_service(table, p31_of(data_dir, sorted(set(table["qid"].dropna()))))
     out = data_dir / "derived" / "titles" / "gta_qid.parquet"
     wm.write_parquet_atomic(table, out)
     rows_matched = (

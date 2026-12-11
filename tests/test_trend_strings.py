@@ -50,3 +50,12 @@ def test_match_uses_only_the_trend_string() -> None:
     assert pd.isna(out.loc["real madrid vs barcelona", "qid"])
     assert pd.isna(out.loc["mercury", "qid"]) and out.loc["mercury", "ambiguous"]
     assert pd.isna(out.loc["unknown thing", "qid"]) and not out.loc["unknown thing", "ambiguous"]
+
+
+def test_service_pages_are_not_accepted() -> None:
+    table = pd.DataFrame({"trends": ["mercury", "drake"], "qid": ["Q1", "Q2"], "rule": ["trend", "trend"],
+                          "ambiguous": [False, False]})  # fmt: skip
+    p31 = pd.DataFrame({"qid": ["Q1", "Q2"], "value": ["Q4167410", "Q5"]})
+    out = ts.drop_service(table, p31)
+    assert out["rule"].tolist() == ["service", "trend"]
+    assert out["qid"].isna().tolist() == [True, False]
