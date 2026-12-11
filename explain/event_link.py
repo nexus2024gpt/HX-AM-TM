@@ -39,6 +39,7 @@ DATE_PROPS = ("P585", "P580", "P582")
 #: ±14 дней — горизонт перехода: событие, до которого больше двух недель, ещё не «текущее или ожидаемое»
 #: в окне, где меряется исход.
 DATE_WINDOW = 14
+YEAR_MIN, YEAR_MAX = 2020, 2030
 
 
 def event_claims_path(data_dir: Path) -> Path:
@@ -86,6 +87,10 @@ def add_i3(
 ) -> pd.DataFrame:
     """`i3_dated`, `i3_event` для строк (`qid`, `t0`, `target`). `p17` — (qid, value) страны явлений."""
     dates = events[events["prop"].isin(DATE_PROPS)].copy()
+    # Даты вне 2020–2030 до t0 ± 14 дней (t0 — 2023–2025) не дотягиваются, а pandas их не вмещает
+    # (11.12.2026: дата 1562 года — переполнение наносекундного типа); отбрасываются до разбора.
+    year = pd.to_numeric(dates["value"].str.lstrip("+").str[:4], errors="coerce")
+    dates = dates[(year >= YEAR_MIN) & (year <= YEAR_MAX)]
     dates["date"] = pd.to_datetime(dates["value"], errors="coerce", utc=True).dt.tz_localize(None)
     dates = dates.dropna(subset=["date"])[["qid", "date"]]
     rows = table[["qid", "t0"]].reset_index().merge(dates, on="qid")
