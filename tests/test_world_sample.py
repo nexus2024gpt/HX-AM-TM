@@ -34,3 +34,27 @@ def test_i2_own_and_neighbor() -> None:
     )
     assert out["i2_own"].tolist() == [1, 0, 0]
     assert out["i2_neighbor"].tolist() == [0, 1, 0]
+
+
+def test_shrink_pulls_small_pairs_to_overall() -> None:
+    import numpy as np
+
+    k = np.array([0, 1, 50, 2])
+    n = np.array([10, 10, 1000, 1000])
+    r = ws.shrink(k, n)
+    overall = k.sum() / n.sum()
+    assert abs(r[1] - overall) < abs(0.1 - overall)  # 1 из 10 сжато к общей сильнее, чем 50 из 1000
+    assert abs(r[2] - 0.05) < abs(r[1] - 0.1)
+
+
+def test_external_rates_use_only_feature_period() -> None:
+    table = pd.DataFrame({
+        "qid": ["Q1", "Q2", "Q3"], "t0": pd.to_datetime(["2023-05-01", "2024-05-01", "2025-05-01"]),
+        "t0_countries": ["DE", "DE", "DE"], "target": ["FR", "FR", "FR"], "y": [0, 1, 1],
+    })  # fmt: skip
+    out = ws.add_external(table, {"FR": {"DE"}})
+    assert out["role"].tolist() == ["feature", "train", "test"]
+    assert (
+        out["ext_corridor"].nunique() == 1
+    )  # частота пары — из одной строки 2023 (y = 0), исходы 2024–25 не входят
+    assert out["ext_contig"].tolist() == [1, 1, 1]

@@ -1,6 +1,6 @@
-"""Выборка «эпизод × страна-цель» среды «мир» и признак I2 «связь со страной» — разведка К13 (уровень 3).
+"""Выборка «эпизод × страна-цель» среды «мир»: внутренний признак I2 против внешних — разведка К13 (уровень 3).
 
-    python -m explain.world_sample                 # θ = 90: выборка, прирост информации I2, запись в журнал проверок
+    python -m explain.world_sample                 # θ = 90: выборка, три прироста информации, запись в журнал проверок
     python -m explain.world_sample --no-journal
 
 **Строка** — (эпизод, страна-цель B): эпизод с подтверждённым стартом (`t0`), B — полностью видимая страна
@@ -8,19 +8,28 @@
 TM-5). Исход `y` — явление пришло в B за 1–14 дней (`out_countries_14` реестра). Эпизоды — случайная выборка
 `N_EPISODES` (зерно 0): все 0,75 млн × 44 цели не помещаются в память логистической модели.
 
-**Признаки базы** (известны в t0): логит доли переходов в B на обучающей части (размер и «восприимчивость»
-цели — вместо 44 фиктивных столбцов), число стран старта, log просмотров в день старта.
-**I2** (концепция §6.1): `i2_own` — у явления P17, P27 или P495 = B; `i2_neighbor` — то же для соседа B по P47
-(`countries.links`), если не `i2_own`.
+**Три отрезка внутри обучения A** (деление разведки, не отложенный период): t0 до `FEATURE_TO` — только
+частоты (цели и пар), в модель не входят; `FEATURE_TO`…`TEST_FROM` — подгонка; с `TEST_FROM` — проверка. Так
+частоты не видят исхода строк, на которых модель учится и проверяется.
+
+**База** (известна в t0): логит частоты переходов в B за период частот (размер и «восприимчивость» цели — вместо
+44 фиктивных столбцов), число стран старта, log просмотров в день старта.
+
+**I2 — внутренний** (концепция §6.1): `i2_own` — у явления P17, P27 или P495 = B; `i2_neighbor` — то же для
+соседа B по P47 (`countries.links`), если не `i2_own`.
+
+**Внешние** (канал, концепция §6.2): `ext_corridor` — логит частоты переходов «страна старта → B» за период
+частот, сжатой к общей эмпирическим Байесом (сила сжатия — методом моментов по разбросу пар, не «на глаз»,
+TM-2); у общего старта — наибольшая по странам старта; `ext_contig` — страна старта — сосед B по P47.
+
+Прирост — `measure.info_gain`, три сравнения: I2 сверх базы; внешние сверх базы; I2 сверх базы и внешних
+(К13: несёт ли внутреннее информацию сверх внешнего). Блоки бутстрепа — недели t0.
 
 **Оговорка §5.2.** Свойства Wikidata — выгрузка «на сегодня» (10–11.12.2026), не на t0: замер
 `trends.wikidata_asof` — утечка P27 у 4,0 %, P17 у 2,0 % элементов. Поэтому это разведка; на ступени проверки I2
 берётся по мере, выбранной в протоколе (BACKLOG «Свойства Wikidata „на сегодня“»).
 
-Прирост — `measure.info_gain`: база против база + I2, обучение — t0 до `TEST_FROM`, проверка — с него (оба
-отрезка внутри обучения A, 2023–2025; это деление разведки, а не отложенный период). Блоки — недели t0.
-
-@invariant: исход (`out_*`) — только в `y`, не в признаках; доля переходов цели считается только по обучающей части
+@invariant: исход (`out_*`) — только в `y`; частоты считаются только по строкам периода частот
 """
 
 from __future__ import annotations
@@ -46,9 +55,13 @@ from world import scope
 #: Эпизодов в выборке: 50 000 × ~44 цели ≈ 2 млн строк — модель и бутстреп за минуты, в памяти < 1 ГБ.
 N_EPISODES = 50_000
 SEED = 0
-#: Деление разведки по времени: обучение — t0 в 2023–2024, проверка — 2025 (внутри обучения A).
+#: Деление разведки по времени (внутри обучения A): 2023 — частоты, 2024 — подгонка, 2025 — проверка.
+FEATURE_TO = date(2024, 1, 1)
 TEST_FROM = date(2025, 1, 1)
 LINK_PROPS = ("P17", "P27", "P495")
+BASE_COLS = ("base_target", "t0_n_countries", "log_views")
+I2_COLS = ("i2_own", "i2_neighbor")
+EXT_COLS = ("ext_corridor", "ext_contig")
 
 
 def sample_path(data_dir: Path, theta: int) -> Path:
@@ -62,7 +75,7 @@ def observed_ahead(present: pd.DataFrame, horizon: int = MAX_LAG) -> pd.DataFram
 
 
 def rows(episodes: pd.DataFrame, targets: tuple[str, ...], ahead: pd.DataFrame) -> pd.DataFrame:
-    """Строки (эпизод, цель) с исходом; цели вне наблюдения отброшены."""
+    """Строки (эпизод, цель) с исходом; цели старта и вне наблюдения отброшены."""
     ep = episodes.reset_index(drop=True)
     starts = ep["t0_countries"].str.split(",")
     reached = ep["out_countries_14"].fillna("").str.split(",")
@@ -71,7 +84,7 @@ def rows(episodes: pd.DataFrame, targets: tuple[str, ...], ahead: pd.DataFrame) 
         keep = ~starts.map(lambda s, b=b: b in s)
         obs = ahead[b].reindex(ep["t0"]).to_numpy() if b in ahead else np.zeros(len(ep), bool)
         keep &= obs
-        sub = ep[keep][["qid", "t0", "t0_n_countries", "t0_views_max"]].copy()
+        sub = ep[keep][["qid", "t0", "t0_countries", "t0_n_countries", "t0_views_max"]].copy()
         sub["target"] = b
         sub["y"] = reached[keep].map(lambda r, b=b: b in r).astype(int).to_numpy()
         frames.append(sub)
@@ -87,10 +100,11 @@ def add_i2(
     linked = link.assign(iso=link["value"].map(iso_of)).dropna(subset=["iso"])
     by_qid = linked.groupby("qid")["iso"].agg(set)
     sets = table["qid"].map(by_qid)
-    own = [isinstance(s, set) and t in s for s, t in zip(sets, table["target"], strict=True)]
+    targets = table["target"]
+    own = [isinstance(s, set) and t in s for s, t in zip(sets, targets, strict=True)]
     near = [
         isinstance(s, set) and bool(s & neigh.get(t, set()))
-        for s, t in zip(sets, table["target"], strict=True)
+        for s, t in zip(sets, targets, strict=True)
     ]
     out = table.copy()
     out["i2_own"] = np.array(own, dtype=int)
@@ -98,21 +112,72 @@ def add_i2(
     return out
 
 
-def gain_data(table: pd.DataFrame) -> GainData:
-    train = (pd.to_datetime(table["t0"]) < pd.Timestamp(TEST_FROM)).to_numpy()
-    rate = table[train].groupby("target")["y"].mean().clip(1e-5, 1 - 1e-5)
-    logit = np.log(rate / (1 - rate))
-    x_base = np.column_stack([
-        table["target"].map(logit).fillna(logit.min()).to_numpy(),
-        table["t0_n_countries"].to_numpy(float),
-        np.log1p(table["t0_views_max"].to_numpy(float)),
-    ])  # fmt: skip
-    x_add = table[["i2_own", "i2_neighbor"]].to_numpy(float)
-    week = pd.to_datetime(table["t0"]).dt.to_period("W").astype(str).to_numpy()
-    return GainData(x_base, x_add, table["y"].to_numpy(), train, week)
+def role(table: pd.DataFrame) -> np.ndarray:
+    t0 = pd.to_datetime(table["t0"])
+    return np.where(
+        t0 < pd.Timestamp(FEATURE_TO),
+        "feature",
+        np.where(t0 < pd.Timestamp(TEST_FROM), "train", "test"),
+    )
 
 
-def record(est: harness.Estimate, theta: int, n_rows: int, positives: int) -> None:
+def _logit(p) -> np.ndarray:
+    p = np.clip(np.asarray(p, float), 1e-6, 1 - 1e-6)
+    return np.log(p / (1 - p))
+
+
+def shrink(k: np.ndarray, n: np.ndarray) -> np.ndarray:
+    """Частоты k/n, сжатые к общей; сила сжатия — методом моментов (бета-биномиальный эмпирический Байес)."""
+    k, n = np.asarray(k, float), np.asarray(n, float)
+    m = k.sum() / n.sum()
+    between = np.var(k / n) - np.mean(m * (1 - m) / n)
+    if between <= 0:
+        return np.full(
+            len(k), m
+        )  # разброс пар не больше биномиального — пары неотличимы от общей частоты
+    strength = m * (1 - m) / between - 1
+    return (k + strength * m) / (n + strength)
+
+
+def add_external(table: pd.DataFrame, neigh: dict[str, set[str]]) -> pd.DataFrame:
+    """`ext_corridor` (частоты пар — только из строк периода частот) и `ext_contig`; ставит `role`."""
+    out = table.copy()
+    out["role"] = role(out)
+    pairs = out.assign(start=out["t0_countries"].str.split(",")).explode("start")
+    feat = pairs[pairs["role"] == "feature"].groupby(["start", "target"])["y"].agg(["sum", "count"])
+    rate = pd.Series(shrink(feat["sum"].to_numpy(), feat["count"].to_numpy()), index=feat.index)
+    prior = feat["sum"].sum() / feat["count"].sum()
+    keys = list(zip(pairs["start"], pairs["target"], strict=True))
+    pairs["corr"] = [rate.get(key, prior) for key in keys]
+    pairs["contig"] = [s in neigh.get(b, set()) for s, b in keys]
+    agg = pairs.groupby(level=0).agg(corr=("corr", "max"), contig=("contig", "max"))
+    out["ext_corridor"] = _logit(agg["corr"].to_numpy())
+    out["ext_contig"] = agg["contig"].astype(int).to_numpy()
+    return out
+
+
+def gain_data(
+    table: pd.DataFrame, add: tuple[str, ...], base_extra: tuple[str, ...] = ()
+) -> GainData:
+    """Строки подгонки и проверки; база — частота цели за период частот, старт, просмотры (+ `base_extra`)."""
+    feat = table[table["role"] == "feature"]
+    target_rate = feat.groupby("target")["y"].mean()
+    target_logit = pd.Series(_logit(target_rate), index=target_rate.index)
+    used = table[table["role"] != "feature"]
+    cols = {
+        "base_target": used["target"].map(target_logit).fillna(target_logit.min()).to_numpy(),
+        "t0_n_countries": used["t0_n_countries"].to_numpy(float),
+        "log_views": np.log1p(used["t0_views_max"].to_numpy(float)),
+    }
+    x_base = np.column_stack(
+        [cols[c] for c in BASE_COLS] + [used[c].to_numpy(float) for c in base_extra]
+    )
+    x_add = used[list(add)].to_numpy(float)
+    week = pd.to_datetime(used["t0"]).dt.to_period("W").astype(str).to_numpy()
+    return GainData(x_base, x_add, used["y"].to_numpy(), (used["role"] == "train").to_numpy(), week)
+
+
+def record(est: harness.Estimate, hypothesis: str, theta: int, n_rows: int, positives: int) -> None:
     from ledger import checks as ck
     from ledger.store import connect
 
@@ -121,11 +186,12 @@ def record(est: harness.Estimate, theta: int, n_rows: int, positives: int) -> No
     ).stdout.strip()
     with connect() as conn:
         ck.record(conn, ck.Check(
-            protocol="razvedka-02", hypothesis="I2 сверх базы (К13, внутренний резонанс)", level="3",
-            family="explore", dataset=f"A world θ{theta} t0 2023-02..2025-12, выборка {N_EPISODES} эпизодов",
+            protocol="razvedka-02", hypothesis=hypothesis, level="3", family="explore",
+            dataset=f"A world θ{theta} t0 2023-02..2025-12, выборка {N_EPISODES} эпизодов",
             measure="info_gain_bits", outcome="described", code_sha=sha, estimate=est.value,
             ci_low=est.ci_low, ci_high=est.ci_high,
-            note=f"строк {n_rows}, переходов {positives}; Wikidata «на сегодня» — утечка P27 4 %, P17 2 % (§5.2)",
+            note=f"строк {n_rows}, переходов {positives}; 2023 — частоты, 2024 — подгонка, 2025 — проверка; "
+            "Wikidata «на сегодня» — утечка P27 4 %, P17 2 % (§5.2)",
         ))  # fmt: skip
         conn.commit()
 
@@ -142,29 +208,36 @@ def main(argv: list[str] | None = None) -> int:
     reg = pd.read_parquet(registry_path(data_dir, args.theta))
     reg = reg[reg["t0"].notna()]
     rng = np.random.default_rng(SEED)
-    episodes = reg.iloc[
-        np.sort(rng.choice(len(reg), size=min(N_EPISODES, len(reg)), replace=False))
-    ]
+    pick = np.sort(rng.choice(len(reg), size=min(N_EPISODES, len(reg)), replace=False))
     ahead = observed_ahead(wev.presence_wide(data_dir, targets))
-    table = rows(episodes, targets, ahead)
+    table = rows(reg.iloc[pick], targets, ahead)
     links = pd.read_parquet(cl.links_path(data_dir))
     claims = pd.read_parquet(
         wd.wikidata_dir(data_dir) / "claims.parquet", filters=[("prop", "in", LINK_PROPS)]
     )
-    table = add_i2(table, claims, cl.country_qids(links), cl.neighbors(links))
+    neigh = cl.neighbors(links)
+    table = add_external(add_i2(table, claims, cl.country_qids(links), neigh), neigh)
     path = sample_path(data_dir, args.theta)
     path.parent.mkdir(parents=True, exist_ok=True)
     table.to_parquet(path, index=False)
-    est = harness.get("info_gain").measure(gain_data(table))
-    share = table.groupby("i2_own")["y"].mean()
+    used = table[table["role"] != "feature"]
     sys.stdout.write(
-        f"{path}: строк {len(table)}, переходов {table['y'].sum()}; i2_own {table['i2_own'].mean():.2%}, "
-        f"i2_neighbor {table['i2_neighbor'].mean():.2%}\n"
-        f"доля переходов: без связи {share.get(0, float('nan')):.4%}, своя страна {share.get(1, float('nan')):.4%}\n"
-        f"прирост информации I2: {est.value:.2e} бит/строку [{est.ci_low:.2e}; {est.ci_high:.2e}]\n"
+        f"{path}: строк {len(table)} (подгонка и проверка {len(used)}), переходов {used['y'].sum()}; "
+        f"i2_own {used['i2_own'].mean():.2%}, i2_neighbor {used['i2_neighbor'].mean():.2%}, "
+        f"ext_contig {used['ext_contig'].mean():.2%}\n"
     )
-    if not args.no_journal:
-        record(est, args.theta, len(table), int(table["y"].sum()))
+    comparisons = (
+        ("I2 сверх базы (К13, внутренний)", I2_COLS, ()),
+        ("внешние сверх базы (К13, коридор и соседство)", EXT_COLS, ()),
+        ("I2 сверх базы и внешних (К13)", I2_COLS, EXT_COLS),
+    )
+    for name, add, extra in comparisons:
+        est = harness.get("info_gain").measure(gain_data(table, add, extra))
+        sys.stdout.write(
+            f"{name}: {est.value:.2e} бит/строку [{est.ci_low:.2e}; {est.ci_high:.2e}]\n"
+        )
+        if not args.no_journal:
+            record(est, name, args.theta, len(used), int(used["y"].sum()))
     return 0
 
 
