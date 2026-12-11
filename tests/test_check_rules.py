@@ -90,16 +90,23 @@ def test_real_measurers_are_found() -> None:
     assert ("hodge", "measure/hodge.py") in cr.registered_measurers()
 
 
-def test_sealed_source_reader_without_check_warns(fake_root: Path) -> None:
+def test_locked_source_reader_without_check_warns(fake_root: Path) -> None:
     (fake_root / "explain").mkdir()
     (fake_root / "collect").mkdir()
     (fake_root / "explain" / "bad.py").write_text(
         'S = "wikimedia_top_per_country"\n', encoding="utf-8"
     )
+    (fake_root / "explain" / "bad_a.py").write_text(
+        "from lock.registry import SOURCE_A\n", encoding="utf-8"
+    )
     (fake_root / "explain" / "good.py").write_text(
         'S = "wikimedia_top_per_project"\ncheck_range(d, S, a, b)\n', encoding="utf-8"
     )
-    (fake_root / "collect" / "c.py").write_text(
+    (fake_root / "collect" / "wikimedia_top.py").write_text(  # загрузчик — пишет, не считает
         'S = "wikimedia_top_per_country"\n', encoding="utf-8"
     )
-    assert [f.where for f in cr.check_seal_readers()] == ["explain/bad.py"]
+    (fake_root / "collect" / "coverage.py").write_text(  # сборщик, который считает, не освобождён
+        'S = "wikimedia_country_project_page"\n', encoding="utf-8"
+    )
+    found = sorted(f.where for f in cr.check_lock_readers())
+    assert found == ["collect/coverage.py", "explain/bad.py", "explain/bad_a.py"]

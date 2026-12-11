@@ -57,3 +57,18 @@ def test_missing_remote_days_are_not_in_coverage(tmp_path) -> None:
     wm.Manifest(tmp_path).add(wm.ManifestRow(day="2024-01-02", status="missing_remote"))
     cov = cv.build(tmp_path)
     assert set(cov["day"].dt.date) == {date(2024, 1, 1)}
+
+
+def test_reserve_days_are_not_read(tmp_path, monkeypatch) -> None:
+    """Дни резерва в свод не входят, и их файл даже не открывается (ревизия правил 11.12.2026, Р3)."""
+    make_day(tmp_path, date(2025, 12, 31), {"DE": 300})
+    make_day(tmp_path, date(2026, 1, 1), {"DE": 300})
+    make_day(tmp_path, date(2026, 6, 1), {"DE": 300})
+    opened = []
+    real = pd.read_parquet
+    monkeypatch.setattr(
+        cv.pd, "read_parquet", lambda path, **kw: opened.append(str(path)) or real(path, **kw)
+    )
+    cov = cv.build(tmp_path)
+    assert set(cov["day"].dt.date) == {date(2025, 12, 31), date(2026, 6, 1)}
+    assert not any("2026-01-01" in p for p in opened)

@@ -24,13 +24,14 @@ import pandas as pd
 
 from collect import coverage as cv
 from identity import qid as qid_mod
+from lock import registry as locks
 from measure import events as ev
 from p0002 import lock
 
 DATA_FIRST = date(2023, 2, 6)
 TRAIN_CUTOFF = date(2025, 6, 30)
 DATA_CUTOFF = date(2025, 12, 31)
-RESERVE_FIRST = date(2026, 1, 1)
+RESERVE_FIRST = locks.RESERVE_FIRST  # даты резерва — у реестра замков (TM-2, ревизия Р2)
 
 #: Даты t0 (§15.1): окно цели 14 дней + 2 дня подтверждения не выходят за границу этапа.
 TRAIN_T0_LAST = date(2025, 6, 14)

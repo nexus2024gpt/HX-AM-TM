@@ -17,12 +17,13 @@ import pandas as pd
 
 from collect import wikimedia as wm
 from identity import qid as qid_mod
+from lock import registry as locks
 from measure import presence as pr
 from p0002 import bounds as bd
 
 LIVE_DATA_FIRST = date(2026, 6, 1)
-RESERVE_FIRST = date(2026, 1, 1)
-RESERVE_LAST = date(2026, 5, 31)
+RESERVE_FIRST = locks.RESERVE_FIRST  # даты резерва — у реестра замков (TM-2, ревизия Р2)
+RESERVE_LAST = locks.RESERVE_LAST
 
 
 class ReserveError(RuntimeError):

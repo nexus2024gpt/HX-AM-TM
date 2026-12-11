@@ -6,14 +6,14 @@
 Источник — Urman, Hannák, Baumann, ICWSM 2026; Hugging Face `aurman/GoogleTrendArchive`, CC-BY-4.0, DOI
 10.57967/hf/7531. Берётся **исходный файл статьи** в версии `38674a1` (13.01.2026): 28.11.2024 – 03.01.2026. Более
 поздние версии архива (до 17.05.2026 и до 13.11.2026) содержат дни резерва 01.01–31.05.2026 и не загружаются;
-дни 01–03.01.2026 исходного файла отсекаются печатью `reserve-2026` при разборе (`seal.registry`, источник
+дни 01–03.01.2026 исходного файла отсекаются замком `reserve-2026` при разборе (`lock.registry`, источник
 `google_trend_archive`). Разрешение владельца на загрузку — 10.12.2026.
 
 Загрузка идёт во временный файл и переименовывается только после сверки размера и SHA-256 с хранилищем
 (TM-12: файл тот, что опубликован, а не «похожий»).
 
 **Разбор** (`--load`): CSV читается кусками; строка, у которой хоть одна дата — старт, конец, дни сбора —
-попадает в резерв (границы берутся из печати `reserve-2026`), отбрасывается до любого разбора содержания и
+попадает в резерв (границы берутся из замка `reserve-2026`), отбрасывается до любого разбора содержания и
 только считается. Остальные строки переносятся как есть, с разобранными датами.
 
 @invariant: файл не правится; в каталог попадает только файл с совпавшей суммой; строки с днями резерва
@@ -34,7 +34,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from collect.config import read_env
-from seal import registry as seal
+from lock import registry as locks
 
 REPO = "aurman/GoogleTrendArchive"
 REVISION = "38674a1c7d3bb4ec68cbddbec06f99814d9c7ef8"
@@ -98,9 +98,11 @@ def parquet_path(data_dir: Path) -> Path:
     return data_dir / "snapshots" / "google_trend_archive" / "trends.parquet"
 
 
+# rule:TM-8 — архив — один файл со всеми датами: день проверить до чтения нельзя, строки резерва отбрасываются
+# по границам замка `reserve-2026` сразу после разбора дат, до любого разбора содержания
 def drop_reserve(frame: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Разобрать даты и отбросить строки, задевающие резерв; (оставшиеся строки, число отброшенных)."""
-    reserve = seal.get("reserve-2026")
+    reserve = locks.get("reserve-2026")
     first, last = pd.Timestamp(reserve.first), pd.Timestamp(reserve.last) + pd.Timedelta(days=1)
     hit = pd.Series(False, index=frame.index)
     for column in DATE_COLUMNS:

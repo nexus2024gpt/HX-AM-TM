@@ -5,7 +5,7 @@
 
 Правила те же, что у `identity.qid` (просмотры явления — сумма по языковым разделам, сверка месяца со
 снимками), выход свой — `derived/world/panel/month=YYYY-MM.parquet`, чтобы не задеть панель протоколов
-0001 и 0002. Перед чтением снимков месяца проверяется печать источника A.
+0001 и 0002. Перед чтением снимков месяца проверяется замок источника A.
 
 @invariant: снимки только читаются; дни вне окна 06.02.2023 – 31.12.2025 в панель не попадают
 """
@@ -21,7 +21,7 @@ import pandas as pd
 
 from collect.config import read_env
 from identity import qid as qid_mod
-from seal.registry import SOURCE_A, check_range
+from lock.registry import SOURCE_A, check_range
 from world import scope
 
 

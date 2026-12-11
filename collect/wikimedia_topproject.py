@@ -32,6 +32,7 @@ import pandas as pd
 from collect import wikimedia as wm
 from collect import wikimedia_top as wt
 from collect.config import Settings
+from lock import registry as locks
 
 log = logging.getLogger("collect.wikimedia_topproject")
 BASE_URL = "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
@@ -47,7 +48,7 @@ PROJECTS = (
 LANGUAGE_NODES = tuple(
     f"{code}.wikipedia" for code in ("ru", "tr", "ar", "fa", "zh", "es", "pt", "ja", "it")
 )
-RESERVE = (date(2026, 1, 1), date(2026, 5, 31))
+RESERVE = (locks.RESERVE_FIRST, locks.RESERVE_LAST)  # даты — у реестра замков (TM-2, ревизия Р2)
 
 
 def snapshot_dir(data_dir: Path) -> Path:
