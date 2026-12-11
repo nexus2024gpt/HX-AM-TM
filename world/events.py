@@ -93,19 +93,20 @@ def label_month(
     seen: pd.DataFrame,
     last_seen: pd.Series,
     current_start: pd.Series,
+    episodes_from: date = EPISODES_FROM,
 ) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
     """Пометить события месяца: последний день ≥ θ до события, новое явление, начало эпизода.
 
     `seen` — пары (qid, day) месяца с просмотрами ≥ θ хоть в одной стране охвата; `last_seen` и
-    `current_start` — состояние на конец предыдущего месяца (qid → день). Возвращает события и новое
-    состояние.
+    `current_start` — состояние на конец предыдущего месяца (qid → день). `episodes_from` — с какого дня
+    эпизоды открываются (у другого источника — своё окно). Возвращает события и новое состояние.
     """
     s = seen[["qid", "day"]].drop_duplicates().sort_values(["qid", "day"], ignore_index=True)
     s["prev_seen_day"] = s.groupby("qid")["day"].shift(1)
     s["prev_seen_day"] = s["prev_seen_day"].fillna(_lookup(s["qid"], last_seen, s["day"]))
     out = events.merge(s, on=["qid", "day"], how="left")
     gap = (out["day"] - out["prev_seen_day"]).dt.days
-    out["new_phenomenon"] = (out["day"] >= pd.Timestamp(EPISODES_FROM)) & (
+    out["new_phenomenon"] = (out["day"] >= pd.Timestamp(episodes_from)) & (
         out["prev_seen_day"].isna() | (gap > EPISODE_SILENCE)
     )
     out = out.sort_values(["qid", "day", "country_code"], ignore_index=True)

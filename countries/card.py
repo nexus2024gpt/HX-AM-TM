@@ -7,10 +7,10 @@
 «нет данных: источник не подключён», а не пустое место (TM-5). Слои 1–6 подключаются на этапе 1 (реестр
 источников) и дописываются сюда по одному.
 
-Наличие страны в B и раздела в C проверяется по последнему снимку до печати 2021–2022: последние дни
-сборов не запечатаны (`seal.registry`).
+Наличие страны в B и раздела в C проверяется по последнему снимку до замка 2021–2022: последние дни
+сборов не закрыты (`lock.registry`).
 
-@invariant: только чтение; печать проверяется до чтения снимка
+@invariant: только чтение; замок проверяется до чтения снимка
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 
 from countries.visibility import ALL, LANGUAGE_NODES, output_path
-from seal.registry import SOURCE_B, SOURCE_C, check_read
+from lock.registry import SOURCE_B, SOURCE_C, check_read
 
 #: Слои шаблона страны (концепция §4.3). Слой 0 — видимость; остальные ждут источников этапа 1.
 LAYERS = (

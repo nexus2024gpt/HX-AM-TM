@@ -55,11 +55,21 @@ TESTS = "tests"
 LLM_ENTRY: tuple[str, ...] = ()
 LLM_CALL = re.compile(r"api\.deepseek\.com|chat/completions")
 
-#: Источники под печатью (seal/registry.py) и признак проверки печати в модуле, читающем их (TM-8).
-SEALED_SOURCES = re.compile(r"wikimedia_top_per_(?:country|project)|SOURCE_[BC]\b")
-SEAL_CALL = re.compile(r"\bcheck_(?:read|range)\(")
-#: Ступень «сбор» и сама печать читают названия и пишут файлы, а не просмотры.
-SEAL_EXEMPT = ("collect", "identity", "seal", "tests", "scripts")
+#: Источники под замками (lock/registry.py): A, B, C и архив Google — и признак проверки замка в модуле,
+#: читающем их (TM-8). До ревизии правил 11.12.2026 (Р4) проверялись только B и C.
+LOCKED_SOURCES = re.compile(
+    r"wikimedia_top_per_(?:country|project)|wikimedia_country_project_page|google_trend_archive"
+    r"|SOURCE_[ABC]\b|SOURCE_GTA\b"
+)
+LOCK_CALL = re.compile(r"\bcheck_(?:read|range)\(")
+#: Освобождены только те, кто пишет снимки или читает названия, а не просмотры: сборщики-загрузчики,
+#: тождество, сам реестр. Сборщик, который **считает** по снимкам (`collect/coverage.py`), не освобождён.
+LOCK_EXEMPT_DIRS = ("identity", "lock", "tests", "scripts")
+LOCK_EXEMPT_FILES = (
+    "collect/wikimedia.py",
+    "collect/wikimedia_top.py",
+    "collect/wikimedia_topproject.py",
+)
 
 #: Тексты решений владельца, правка которых — «Правило вслух» (TM-10).
 RULE_FILES = ("CLAUDE.md",)
@@ -272,20 +282,20 @@ def check_measurer_tests() -> list[Finding]:
     return out
 
 
-def check_seal_readers() -> list[Finding]:
-    """Модуль анализа, называющий источник под печатью, проверяет печать (TM-8)."""
+def check_lock_readers() -> list[Finding]:
+    """Модуль, называющий источник под замком, проверяет замок (TM-8)."""
     out = []
     for rel in _py_files():
-        if rel.parts[0] in SEAL_EXEMPT:
+        if rel.parts[0] in LOCK_EXEMPT_DIRS or rel.as_posix() in LOCK_EXEMPT_FILES:
             continue
         text = (ROOT / rel).read_text(encoding="utf-8")
-        if SEALED_SOURCES.search(text) and not SEAL_CALL.search(text) and not ACK.search(text):
+        if LOCKED_SOURCES.search(text) and not LOCK_CALL.search(text) and not ACK.search(text):
             out.append(
                 Finding(
                     "TM-8",
                     rel.as_posix(),
-                    "читает источник под печатью без seal.check_read / check_range",
-                    "перед чтением просмотров — seal.registry.check_range(data_dir, источник, с, по)",
+                    "читает источник под замком без lock.check_read / check_range",
+                    "перед чтением просмотров — lock.registry.check_range(data_dir, источник, с, по)",
                 )
             )
     return out
@@ -329,14 +339,14 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "TM-8",
         BLOCK,
-        by="замки периодов (`p0002/lock.py`), печати на данные (`seal/registry.py`), границы данных "
+        by="замок периода 0002 (`p0002/lock.py`), замки на данные (`lock/registry.py`), границы данных "
         "(`p0002/bounds.py`, `live/window.py`) и их тесты с мутациями",
     ),
     Rule(
         "TM-8",
         WARN,
-        by="этот реестр: модуль анализа называет B или C и не зовёт проверку печати",
-        check=check_seal_readers,
+        by="этот реестр: модуль называет A, B, C или архив Google и не зовёт проверку замка",
+        check=check_lock_readers,
     ),
     Rule(
         "TM-9",

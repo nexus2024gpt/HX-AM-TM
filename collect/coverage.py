@@ -10,7 +10,9 @@
 не меньше `PRESENT_MIN_ROWS` строк (единичные строки — шум приватности, не публикация).
 
 Результат — `TM_DATA_DIR/snapshots/wikimedia_country_project_page/coverage.parquet`
-(день, страна, строк, минимум и медиана просмотров). Читает только parquet-снимки.
+(день, страна, строк, минимум и медиана просмотров). Читает только parquet-снимки. Дни под закрытым замком
+(резерв 01.01–31.05.2026) не читаются и в свод не входят — для свода они «не наблюдались», а не «нет страны»
+(TM-5, TM-8; ревизия правил 11.12.2026, Р3: до неё резерв в свод попадал).
 
 @invariant: снимки не меняются; пишется один производный файл coverage.parquet
 """
@@ -26,6 +28,7 @@ import pandas as pd
 
 from collect import wikimedia as wm
 from collect.config import Settings
+from lock import registry as locks
 
 #: Меньше строк в день — считаем, что страна не опубликована (единичные строки — шум приватности).
 PRESENT_MIN_ROWS = 100
@@ -42,6 +45,10 @@ def build(data_dir: Path) -> pd.DataFrame:
     frames = []
     for day, row in sorted(wm.read_manifest(data_dir).items()):
         if row.status != "ok":
+            continue
+        try:
+            locks.check_read(data_dir, locks.SOURCE_A, date.fromisoformat(day))
+        except locks.LockedData:
             continue
         df = pd.read_parquet(
             wm.snapshot_path(data_dir, date.fromisoformat(day)), columns=["country_code", "views"]
