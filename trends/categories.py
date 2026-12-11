@@ -4,8 +4,12 @@
 
 **Как.** Класс явления (P31) поднимается по «подклассу» (P279*) до опорных классов `ANCHORS`; категория —
 первый опорный класс по порядку списка (частное раньше общего: видеоигра раньше программы, катастрофа
-раньше события). Подписи опорных классов сверены с Wikidata 10.12.2026 (TM-12). Предки классов
-запрашиваются SPARQL и кэшируются (`derived/wikidata/class_anchors.parquet`).
+раньше события). Подписи опорных классов сверены с Wikidata 10.12.2026, добавленных — 11.12.2026 (TM-12).
+Предки классов — обход прямых родителей P279 по уровням с кэшем (`class_parents.parquet`) и замыкание у себя
+(`class_anchors.parquet`); тяжёлые P279* в WDQS обрывались (11.12.2026).
+
+**Явление без P31** — само класс («кинематографический приём», «отбеливание»): размечается по своим
+предкам P279, правило `P279` (11.12.2026: таких — половина неразмеченных эпизодов θ90).
 
 Правила вне классов:
   - **смерть** — персона (Q5) с датой смерти (P570) в 7 днях до старта эпизода или в день старта: известно к t0;
@@ -18,7 +22,8 @@
 Доля размеченных считается по подтверждённым эпизодам без служебных; цель этапа — ≥ 95 %. Ручная проверка
 выборки — отдельным шагом.
 
-@invariant: категория выводится только из свойств, не меняющихся во времени, и даты старта
+@invariant: категория выводится только из свойств Wikidata (выгрузка «на сегодня» — утечка измерена,
+`trends.wikidata_asof`) и даты старта
 """
 
 from __future__ import annotations
@@ -141,6 +146,34 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q196600", "media franchise", HISTORY, "произведение"),
     ("Q7725310", "series of creative works", HISTORY, "произведение"),
     ("Q17537576", "creative work", HISTORY, "произведение"),
+    # Добавлены 11.12.2026 по частым классам неразмеченных эпизодов (θ90: размечено 88,1 %); подписи сверены
+    # запросом к WDQS в тот же день. Ступень разметки, не проверки: итог оценивает ручная выборка 300.
+    ("Q4164871", "position", POLITICS, "должность"),
+    ("Q294414", "public office", POLITICS, "должность"),
+    ("Q19571328", "electoral result", POLITICS, "событие"),
+    ("Q112193867", "type of disease", SCIENCE, "понятие"),
+    ("Q113145171", "type of chemical entity", SCIENCE, "понятие"),
+    ("Q188451", "music genre", MUSIC, "понятие"),
+    ("Q811704", "rolling stock class", TECH, "продукт"),
+    ("Q19832486", "locomotive class", TECH, "продукт"),
+    ("Q15056995", "aircraft model", TECH, "продукт"),
+    ("Q559026", "ship class", TECH, "продукт"),
+    ("Q15142894", "weapon model", TECH, "продукт"),
+    ("Q100710213", "combat vehicle model", TECH, "продукт"),
+    ("Q18487055", "missile model", TECH, "продукт"),
+    ("Q618779", "award", HISTORY, "понятие"),
+    ("Q38033430", "class of award", HISTORY, "понятие"),
+    ("Q107357104", "type of dance", HISTORY, "понятие"),
+    ("Q3331189", "version, edition or translation", HISTORY, "произведение"),
+    ("Q17524420", "aspect of history", HISTORY, "понятие"),
+    ("Q74817647", "aspect in a geographic region", HISTORY, "понятие"),
+    ("Q26401003", "individual animal", PERSONS, "животное"),
+    ("Q726", "horse", PERSONS, "животное"),
+    ("Q101352", "family name", PERSONS, "имя"),
+    ("Q12308941", "male given name", PERSONS, "имя"),
+    ("Q11879590", "female given name", PERSONS, "имя"),
+    ("Q811979", "built structure", PLACE, "место"),
+    ("Q728937", "railway line", PLACE, "место"),
     ("Q2221906", "geographic location", PLACE, "место"),
     ("Q486972", "human settlement", PLACE, "место"),
     ("Q6256", "country", PLACE, "место"),
@@ -389,6 +422,14 @@ def main(theta: int = 90) -> int:
     data_dir = Settings.load().data_dir
     claims = pd.read_parquet(wd.wikidata_dir(data_dir) / "claims.parquet")
     asked = set(pd.read_parquet(wd.wikidata_dir(data_dir) / "asked.parquet")["qid"])
+    # Явление без P31 — само класс (у него P279): размечается по своим предкам, правило «P279» (11.12.2026: у
+    # 42 421 из 85 181 неразмеченного эпизода θ90 нет P31, это понятия вроде «кинематографический приём»).
+    with_p31 = set(claims.loc[claims["prop"] == "P31", "qid"])
+    as_class = sorted(asked - with_p31)
+    claims = pd.concat(
+        [claims, pd.DataFrame({"qid": as_class, "prop": "P31", "value": as_class})],
+        ignore_index=True,
+    )
     classes = sorted(claims.loc[claims["prop"] == "P31", "value"].unique())
     anchors = anchors_from_graph(superclass_graph(data_dir, classes), classes)
     wm.write_parquet_atomic(anchors, class_anchors_path(data_dir))
@@ -397,6 +438,8 @@ def main(theta: int = 90) -> int:
     )
     episodes = episodes[episodes["t0"].notna() & episodes["qid"].isin(asked)]
     labelled = label(episodes, claims, anchors)
+    by_subclass = labelled["qid"].isin(as_class) & (labelled["rule"] == "class")
+    labelled.loc[by_subclass, "rule"] = "P279"
     out = scope.world_dir(data_dir) / "trends" / f"categories_theta={theta}.parquet"
     wm.write_parquet_atomic(labelled, out)
     share, dist = coverage(labelled)
