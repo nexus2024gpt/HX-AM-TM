@@ -28,6 +28,7 @@ import sys
 import time
 from pathlib import Path
 
+import httpx
 import pandas as pd
 
 from collect import wikimedia as wm
@@ -169,11 +170,16 @@ def anchors_query(classes: list[str]) -> str:
 def _ask_anchors(client, part: list[str]) -> list[tuple[str, str]] | None:
     """Пары (класс, опорный предок) или None, если служба не дала целого ответа за все попытки.
 
-    WDQS при своём тайм-ауте отдаёт код 200 с оборванным JSON (11.12.2026: обрыв на 639 КБ) — это сбой
-    ответа, а не пустой результат.
+    WDQS при своём тайм-ауте отдаёт код 200 с оборванным JSON (11.12.2026: обрыв на 639 КБ) или рвёт
+    соединение посреди тела (11.12.2026: `RemoteProtocolError`, incomplete chunked read) — это сбой ответа,
+    а не пустой результат.
     """
     for attempt in range(wd.RETRIES):
-        resp = client.post(wd.ENDPOINT, data={"query": anchors_query(part), "format": "json"})
+        try:
+            resp = client.post(wd.ENDPOINT, data={"query": anchors_query(part), "format": "json"})
+        except httpx.TransportError:
+            time.sleep(10 * (attempt + 1))
+            continue
         if resp.status_code in (429, 500, 502, 503, 504):
             time.sleep(float(resp.headers.get("Retry-After", 0) or 0) or 10 * (attempt + 1))
             continue

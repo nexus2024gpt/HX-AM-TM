@@ -97,3 +97,20 @@ def test_failed_batch_splits_and_unanswered_class_is_not_empty(monkeypatch) -> N
     assert "Qbad" not in set(table["cls"])
     assert set(table.loc[table["anchor"].isna(), "cls"]) == {"Qx", "Qy"}
     assert table.loc[table["cls"] == "Qh", "anchor"].tolist() == ["Q5"]
+
+
+def test_broken_connection_is_retried_not_raised(monkeypatch) -> None:
+    """Обрыв соединения посреди тела — повтор; после всех попыток — None (пакет делится), а не исключение."""
+    import httpx
+
+    monkeypatch.setattr(tc.time, "sleep", lambda _s: None)
+
+    class Client:
+        calls = 0
+
+        def post(self, *_a, **_k):
+            Client.calls += 1
+            raise httpx.RemoteProtocolError("incomplete chunked read")
+
+    assert tc._ask_anchors(Client(), ["Q1"]) is None
+    assert Client.calls == tc.wd.RETRIES
