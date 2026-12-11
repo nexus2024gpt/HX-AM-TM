@@ -71,3 +71,35 @@ def test_warning_fails_only_in_strict(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cr, "RULES", rules)
     assert cr.main([]) == 0
     assert cr.main(["--strict"]) == 1
+
+
+def test_measurer_without_tests_blocks(fake_root: Path) -> None:
+    (fake_root / "measure").mkdir()
+    (fake_root / "tests").mkdir()
+    (fake_root / "measure" / "m.py").write_text(
+        '@register\nclass Foo:\n    name = "foo"\n    question = "?"\n', encoding="utf-8"
+    )
+    (fake_root / "tests" / "test_m.py").write_text(
+        "def test_foo_recovers_known():\n    pass\n", encoding="utf-8"
+    )
+    found = cr.check_measurer_tests()
+    assert [f.text for f in found] == ["измеритель «foo» без теста на нулевых данных"]
+
+
+def test_real_measurers_are_found() -> None:
+    assert ("hodge", "measure/hodge.py") in cr.registered_measurers()
+
+
+def test_sealed_source_reader_without_check_warns(fake_root: Path) -> None:
+    (fake_root / "explain").mkdir()
+    (fake_root / "collect").mkdir()
+    (fake_root / "explain" / "bad.py").write_text(
+        'S = "wikimedia_top_per_country"\n', encoding="utf-8"
+    )
+    (fake_root / "explain" / "good.py").write_text(
+        'S = "wikimedia_top_per_project"\ncheck_range(d, S, a, b)\n', encoding="utf-8"
+    )
+    (fake_root / "collect" / "c.py").write_text(
+        'S = "wikimedia_top_per_country"\n', encoding="utf-8"
+    )
+    assert [f.where for f in cr.check_seal_readers()] == ["explain/bad.py"]
