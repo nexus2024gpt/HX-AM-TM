@@ -19,7 +19,8 @@ TM-5). Исход `y` — явление пришло в B за 1–14 дней 
 соседа B по P47, `countries.links`, если не `i2_own`); I5 — `i5_share`, доля внимания B за неделю до t0 к
 явлениям того же класса P31 (`explain.agenda`); I1 — `i1_lift`, лифт категории явления в повестке B за
 неделю до t0; I4 — `i4`, предрасположенность B к категории за 2023 (период частот). I1 и I4 — если есть
-разметка категорий (`trends.categories`).
+разметка категорий (`trends.categories`); I3 — `i3_dated`, `i3_event` (`explain.event_link`), если выгружены
+свойства дат и места.
 
 **Внешние** (канал, концепция §6.2): `ext_corridor` — логит частоты переходов «страна старта → B» за период
 частот, сжатой к общей эмпирическим Байесом (сила сжатия — методом моментов по разбросу пар, не «на глаз»,
@@ -52,6 +53,7 @@ from collect.config import read_env
 from countries import language_profile as lp
 from countries import links as cl
 from explain import agenda as ag
+from explain import event_link as el
 from measure import harness
 from measure.info_gain import GainData
 from trends import wikidata as wd
@@ -299,6 +301,16 @@ def main(argv: list[str] | None = None) -> int:
         internal = (*INTERNAL_COLS, "i1_lift", "i4")
     else:
         sys.stdout.write(f"категорий нет ({cat_file}) — I1 и I4 не считаются\n")
+    ev_file = el.event_claims_path(data_dir)
+    if ev_file.is_file():
+        table = el.add_i3(
+            table, pd.read_parquet(ev_file), cl.country_qids(links), claims[claims["prop"] == "P17"]
+        )
+        internal = (*internal, "i3_dated", "i3_event")
+    else:
+        sys.stdout.write(
+            f"свойств событий нет ({ev_file}) — I3 не считается (python -m explain.event_link --fetch)\n"
+        )
     table = add_i5(
         table, claims[claims["prop"] == "P31"], pd.Index(reg["qid"].unique()), data_dir, targets
     )

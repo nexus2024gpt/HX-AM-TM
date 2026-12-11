@@ -42,9 +42,9 @@ def wikidata_dir(data_dir: Path) -> Path:
     return data_dir / "derived" / "wikidata"
 
 
-def query(qids: list[str]) -> str:
+def query(qids: list[str], props_list: tuple[str, ...] = PROPS) -> str:
     values = " ".join(f"wd:{q}" for q in qids)
-    props = " ".join(f"wdt:{p}" for p in PROPS)
+    props = " ".join(f"wdt:{p}" for p in props_list)
     return (
         f"SELECT ?item ?prop ?value WHERE {{ VALUES ?item {{ {values} }} VALUES ?prop {{ {props} }} "
         "?item ?prop ?value . }"
@@ -63,9 +63,9 @@ def parse(payload: dict) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["qid", "prop", "value"])
 
 
-def fetch(client: httpx.Client, qids: list[str]) -> pd.DataFrame:
+def fetch(client: httpx.Client, qids: list[str], props: tuple[str, ...] = PROPS) -> pd.DataFrame:
     for attempt in range(RETRIES):
-        resp = client.post(ENDPOINT, data={"query": query(qids), "format": "json"})
+        resp = client.post(ENDPOINT, data={"query": query(qids, props), "format": "json"})
         if resp.status_code in (429, 500, 502, 503, 504):
             wait = float(resp.headers.get("Retry-After", 0) or 0) or 10 * (attempt + 1)
             log.info("WDQS %d, жду %.0f с", resp.status_code, wait)
