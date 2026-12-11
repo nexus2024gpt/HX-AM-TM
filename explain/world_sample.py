@@ -15,8 +15,9 @@ TM-5). Исход `y` — явление пришло в B за 1–14 дней 
 **База** (известна в t0): логит частоты переходов в B за период частот (размер и «восприимчивость» цели — вместо
 44 фиктивных столбцов), число стран старта, log просмотров в день старта.
 
-**I2 — внутренний** (концепция §6.1): `i2_own` — у явления P17, P27 или P495 = B; `i2_neighbor` — то же для
-соседа B по P47 (`countries.links`), если не `i2_own`.
+**Внутренние** (концепция §6.1): I2 — `i2_own` (у явления P17, P27 или P495 = B), `i2_neighbor` (то же для
+соседа B по P47, `countries.links`, если не `i2_own`); I5 — `i5_share`, доля внимания B за неделю до t0 к
+явлениям того же класса P31 (`explain.agenda`). I1 и I4 — после разметки категорий.
 
 **Внешние** (канал, концепция §6.2): `ext_corridor` — логит частоты переходов «страна старта → B» за период
 частот, сжатой к общей эмпирическим Байесом (сила сжатия — методом моментов по разбросу пар, не «на глаз»,
@@ -48,6 +49,7 @@ import pandas as pd
 from collect.config import read_env
 from countries import language_profile as lp
 from countries import links as cl
+from explain import agenda as ag
 from measure import harness
 from measure.info_gain import GainData
 from trends import wikidata as wd
@@ -64,6 +66,7 @@ TEST_FROM = date(2025, 1, 1)
 LINK_PROPS = ("P17", "P27", "P495")
 BASE_COLS = ("base_target", "t0_n_countries", "log_views")
 I2_COLS = ("i2_own", "i2_neighbor")
+INTERNAL_COLS = (*I2_COLS, "i5_share")
 EXT_COLS = ("ext_corridor", "ext_contig", "ext_language")
 
 
@@ -113,6 +116,26 @@ def add_i2(
     out["i2_own"] = np.array(own, dtype=int)
     out["i2_neighbor"] = np.array(near, dtype=int) * (1 - out["i2_own"])
     return out
+
+
+def add_i5(
+    table: pd.DataFrame,
+    p31: pd.DataFrame,
+    universe: pd.Index,
+    data_dir: Path,
+    targets: tuple[str, ...],
+) -> pd.DataFrame:
+    """`i5_share` — доля внимания цели за неделю до t0 к явлениям того же (редкого) класса (`explain.agenda`)."""
+    key_of = ag.rarest_class(p31, universe)
+    out = table.assign(i5_class=table["qid"].map(key_of))
+    keys = set(out["i5_class"].dropna())
+    key_views, totals = ag.daily_key_views(ag.panel_months(data_dir), key_of, keys, targets)
+    shares = ag.agenda(out, "i5_class", key_views, totals, len(targets))
+    out = out.merge(
+        shares[["target", "t0", "i5_class", "share"]], on=["target", "t0", "i5_class"], how="left"
+    )
+    out["i5_share"] = out["share"].fillna(0.0)  # нет класса с повесткой — близость не измерена, 0
+    return out.drop(columns=["share"])
 
 
 def role(table: pd.DataFrame) -> np.ndarray:
@@ -224,11 +247,14 @@ def main(argv: list[str] | None = None) -> int:
     table = rows(reg.iloc[pick], targets, ahead)
     links = pd.read_parquet(cl.links_path(data_dir))
     claims = pd.read_parquet(
-        wd.wikidata_dir(data_dir) / "claims.parquet", filters=[("prop", "in", LINK_PROPS)]
+        wd.wikidata_dir(data_dir) / "claims.parquet", filters=[("prop", "in", (*LINK_PROPS, "P31"))]
     )
     neigh = cl.neighbors(links)
     lang = lp.closeness(pd.read_parquet(lp.profile_path(data_dir)))
     table = add_external(add_i2(table, claims, cl.country_qids(links), neigh), neigh, lang)
+    table = add_i5(
+        table, claims[claims["prop"] == "P31"], pd.Index(reg["qid"].unique()), data_dir, targets
+    )
     path = sample_path(data_dir, args.theta)
     path.parent.mkdir(parents=True, exist_ok=True)
     table.to_parquet(path, index=False)
@@ -236,12 +262,14 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.write(
         f"{path}: строк {len(table)} (подгонка и проверка {len(used)}), переходов {used['y'].sum()}; "
         f"i2_own {used['i2_own'].mean():.2%}, i2_neighbor {used['i2_neighbor'].mean():.2%}, "
-        f"ext_contig {used['ext_contig'].mean():.2%}\n"
+        f"ext_contig {used['ext_contig'].mean():.2%}; i5 > 0 {(used['i5_share'] > 0).mean():.2%}\n"
     )
     comparisons = (
         ("I2 сверх базы (К13, внутренний)", I2_COLS, ()),
-        ("внешние сверх базы (К13, коридор и соседство)", EXT_COLS, ()),
-        ("I2 сверх базы и внешних (К13)", I2_COLS, EXT_COLS),
+        ("внутренние I2 + I5 сверх базы (К13)", INTERNAL_COLS, ()),
+        ("внешние сверх базы (К13: коридор, соседство, язык)", EXT_COLS, ()),
+        ("внутренние I2 + I5 сверх базы и внешних (К13)", INTERNAL_COLS, EXT_COLS),
+        ("внешние сверх базы и внутренних I2 + I5 (К13)", EXT_COLS, INTERNAL_COLS),
     )
     for name, add, extra in comparisons:
         est = harness.get("info_gain").measure(gain_data(table, add, extra))
