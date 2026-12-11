@@ -92,3 +92,20 @@ def agenda(
         "avg": g["all"].sum() / WINDOW,
     }).reset_index()  # fmt: skip
     return out.rename(columns={"country_code": "target", "key": key_col})
+
+
+def predisposition(key_views: pd.DataFrame, totals: pd.DataFrame, n_countries: int) -> pd.DataFrame:
+    """I4: средняя дневная доля ключа у страны за период минус средняя по странам; (страна, ключ) → `i4`.
+
+    Вход — `daily_key_views` только за период частот (концепция §6.1: «оценивается только на обучении»).
+    """
+    kv = key_views.merge(totals, on=["country_code", "day"], suffixes=("", "_tot"))
+    kv["day_share"] = kv["views"] / kv["views_tot"]
+    n_days = totals.groupby("country_code")["day"].nunique()
+    wide = kv.groupby(["country_code", "key"])["day_share"].sum().unstack(fill_value=0.0)
+    wide = wide.reindex(
+        n_days.index, fill_value=0.0
+    )  # страна без просмотров ключа — доля 0, не пропуск
+    wide = wide.div(n_days, axis=0)
+    i4 = wide - wide.sum(axis=0) / n_countries
+    return i4.stack().rename("i4").reset_index().rename(columns={"level_0": "country_code"})

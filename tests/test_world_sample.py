@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from explain import world_sample as ws
 
@@ -59,3 +60,25 @@ def test_external_rates_use_only_feature_period() -> None:
     )  # частота пары — из одной строки 2023 (y = 0), исходы 2024–25 не входят
     assert out["ext_contig"].tolist() == [1, 1, 1]
     assert out["ext_language"].tolist() == [0.2, 0.2, 0.2]
+
+
+def test_i1_i4_from_panel(tmp_path) -> None:
+    from world import scope
+
+    panel_dir = scope.world_dir(tmp_path) / "panel"
+    panel_dir.mkdir(parents=True)
+    days = pd.date_range("2023-12-20", "2024-01-09")
+    rows = []
+    for d in days:
+        rows += [(d, "DE", "Qs", 60), (d, "DE", "Qx", 40), (d, "FR", "Qs", 20), (d, "FR", "Qx", 80)]
+    panel = pd.DataFrame(rows, columns=["day", "country_code", "qid", "views"])
+    panel[panel["day"] < "2024-01-01"].to_parquet(panel_dir / "month=2023-12.parquet")
+    panel[panel["day"] >= "2024-01-01"].to_parquet(panel_dir / "month=2024-01.parquet")
+    cats = pd.DataFrame({"qid": ["Qs", "Qx", "Qn"], "episode_start": pd.to_datetime(["2023-01-01"] * 3),
+                         "category": ["спорт", "новости", "спорт"]})  # fmt: skip
+    table = pd.DataFrame({"qid": ["Qn"], "target": ["DE"], "t0": [pd.Timestamp("2024-01-09")]})
+    out = ws.add_i1_i4(table, cats, tmp_path, ("DE", "FR"))
+    assert out["i1_lift"].item() == pytest.approx(
+        0.6 - 0.4
+    )  # DE 0,6 спорта против средней (0,6 + 0,2) / 2
+    assert out["i4"].item() == pytest.approx(0.6 - 0.4)  # то же за 2023 (дни до 01.01.2024)

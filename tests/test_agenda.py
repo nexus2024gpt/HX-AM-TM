@@ -39,3 +39,22 @@ def test_rarest_class_with_minimum() -> None:
     cls = ag.rarest_class(p31, universe)
     assert cls["Q0"] == "Qclub"  # Qrare — у одного явления, повестки не образует
     assert cls["Q29"] == "Q5"
+
+
+def test_predisposition_against_mean_of_countries() -> None:
+    days = pd.date_range("2023-03-01", periods=4)
+    key_views = pd.DataFrame(
+        [("DE", d, "sport", 40) for d in days] + [("FR", d, "sport", 10) for d in days],
+        columns=["country_code", "day", "key", "views"],
+    )
+    totals = pd.DataFrame(
+        [("DE", d, 100) for d in days] + [("FR", d, 100) for d in days],
+        columns=["country_code", "day", "views"],
+    )
+    totals = pd.concat(
+        [totals, pd.DataFrame([("IT", d, 100) for d in days], columns=totals.columns)]
+    )
+    out = ag.predisposition(key_views, totals, n_countries=3).set_index("country_code")["i4"]
+    assert out["DE"] == pytest.approx(0.4 - 0.5 / 3) and out["IT"] == pytest.approx(
+        -0.5 / 3
+    )  # IT не смотрела — есть

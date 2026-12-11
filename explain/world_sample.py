@@ -17,7 +17,9 @@ TM-5). Исход `y` — явление пришло в B за 1–14 дней 
 
 **Внутренние** (концепция §6.1): I2 — `i2_own` (у явления P17, P27 или P495 = B), `i2_neighbor` (то же для
 соседа B по P47, `countries.links`, если не `i2_own`); I5 — `i5_share`, доля внимания B за неделю до t0 к
-явлениям того же класса P31 (`explain.agenda`). I1 и I4 — после разметки категорий.
+явлениям того же класса P31 (`explain.agenda`); I1 — `i1_lift`, лифт категории явления в повестке B за
+неделю до t0; I4 — `i4`, предрасположенность B к категории за 2023 (период частот). I1 и I4 — если есть
+разметка категорий (`trends.categories`).
 
 **Внешние** (канал, концепция §6.2): `ext_corridor` — логит частоты переходов «страна старта → B» за период
 частот, сжатой к общей эмпирическим Байесом (сила сжатия — методом моментов по разбросу пар, не «на глаз»,
@@ -138,6 +140,39 @@ def add_i5(
     return out.drop(columns=["share"])
 
 
+def categories_path(data_dir: Path, theta: int) -> Path:
+    return scope.world_dir(data_dir) / "trends" / f"categories_theta={theta}.parquet"
+
+
+def add_i1_i4(
+    table: pd.DataFrame, cats: pd.DataFrame, data_dir: Path, targets: tuple[str, ...]
+) -> pd.DataFrame:
+    """I1 — лифт категории в повестке цели за неделю до t0; I4 — предрасположенность цели к категории за 2023.
+
+    Категория явления — из разметки `trends.categories` (у явления с несколькими эпизодами — первого).
+    Явление без категории — 0 у обоих (связь не измерена).
+    """
+    key_of = cats.dropna(subset=["category"]).sort_values("episode_start").drop_duplicates("qid")
+    key_of = key_of.set_index("qid")["category"]
+    out = table.assign(cat=table["qid"].map(key_of))
+    key_views, totals = ag.daily_key_views(ag.panel_months(data_dir), key_of, set(key_of), targets)
+    i1 = ag.agenda(out, "cat", key_views, totals, len(targets))
+    i1["i1_lift"] = i1["share"] - i1["avg"]
+    out = out.merge(i1[["target", "t0", "cat", "i1_lift"]], on=["target", "t0", "cat"], how="left")
+    early = pd.Timestamp(FEATURE_TO)
+    i4 = ag.predisposition(
+        key_views[key_views["day"] < early], totals[totals["day"] < early], len(targets)
+    )
+    out = out.merge(
+        i4.rename(columns={"country_code": "target", "key": "cat"}),
+        on=["target", "cat"],
+        how="left",
+    )
+    out["i1_lift"] = out["i1_lift"].fillna(0.0)
+    out["i4"] = out["i4"].fillna(0.0)
+    return out
+
+
 def role(table: pd.DataFrame) -> np.ndarray:
     t0 = pd.to_datetime(table["t0"])
     return np.where(
@@ -252,6 +287,18 @@ def main(argv: list[str] | None = None) -> int:
     neigh = cl.neighbors(links)
     lang = lp.closeness(pd.read_parquet(lp.profile_path(data_dir)))
     table = add_external(add_i2(table, claims, cl.country_qids(links), neigh), neigh, lang)
+    internal = INTERNAL_COLS
+    cat_file = categories_path(data_dir, args.theta)
+    if cat_file.is_file():
+        table = add_i1_i4(
+            table,
+            pd.read_parquet(cat_file, columns=["qid", "episode_start", "category"]),
+            data_dir,
+            targets,
+        )
+        internal = (*INTERNAL_COLS, "i1_lift", "i4")
+    else:
+        sys.stdout.write(f"категорий нет ({cat_file}) — I1 и I4 не считаются\n")
     table = add_i5(
         table, claims[claims["prop"] == "P31"], pd.Index(reg["qid"].unique()), data_dir, targets
     )
@@ -266,10 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     comparisons = (
         ("I2 сверх базы (К13, внутренний)", I2_COLS, ()),
-        ("внутренние I2 + I5 сверх базы (К13)", INTERNAL_COLS, ()),
+        (f"внутренние {'+'.join(internal)} сверх базы (К13)", internal, ()),
         ("внешние сверх базы (К13: коридор, соседство, язык)", EXT_COLS, ()),
-        ("внутренние I2 + I5 сверх базы и внешних (К13)", INTERNAL_COLS, EXT_COLS),
-        ("внешние сверх базы и внутренних I2 + I5 (К13)", EXT_COLS, INTERNAL_COLS),
+        (f"внутренние {'+'.join(internal)} сверх базы и внешних (К13)", internal, EXT_COLS),
+        (f"внешние сверх базы и внутренних {'+'.join(internal)} (К13)", EXT_COLS, internal),
     )
     for name, add, extra in comparisons:
         est = harness.get("info_gain").measure(gain_data(table, add, extra))
