@@ -15,3 +15,4 @@ else PY=python; fi
 "$PY" -m ruff check .
 "$PY" -m ruff format --check .
 "$PY" -m scripts.archmap --check
+"$PY" -m scripts.check_rules --quiet
