@@ -8,6 +8,9 @@
 поставлена. Проверяющий пишет в колонку `verdict`: `ok` — категория верна, `wrong` — неверна (в `note` — какая
 верна), `unclear` — не решить по подписи и описанию.
 
+После правки правил по выборке ошибка оценивается на **свежей** выборке (`--seed 1`): та же выборка
+после правки дала бы оценку, подогнанную под неё.
+
 Оценка ошибки разметки — доля `wrong` среди `ok + wrong` с интервалом Уилсона 95 %; `unclear` — отдельно.
 
 @invariant: выборка воспроизводима (зерно); вердикты пишет человек, код их только считает
@@ -33,8 +36,10 @@ SEED = 0
 Z95 = 1.959964
 
 
-def check_path(data_dir: Path) -> Path:
-    return wd.wikidata_dir(data_dir) / "categories_check.csv"
+def check_path(data_dir: Path, seed: int = SEED) -> Path:
+    """Файл выборки; у зерна, отличного от 0, — свой (свежая выборка после правки правил)."""
+    name = "categories_check.csv" if seed == SEED else f"categories_check_seed{seed}.csv"
+    return wd.wikidata_dir(data_dir) / name
 
 
 def labels_query(qids: list[str]) -> str:
@@ -77,10 +82,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--theta", type=int, default=90)
     ap.add_argument("--score", action="store_true")
+    ap.add_argument(
+        "--seed", type=int, default=SEED, help="другое зерно — свежая выборка после правки правил"
+    )
     args = ap.parse_args(argv)
     settings = Settings.load()
     data_dir = settings.data_dir
-    path = check_path(data_dir)
+    path = check_path(data_dir, args.seed)
     if args.score:
         sys.stdout.write(score(pd.read_csv(path, encoding="utf-8")))
         return 0
@@ -90,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     labelled = pd.read_parquet(
         scope.world_dir(data_dir) / "trends" / f"categories_theta={args.theta}.parquet"
     )
-    rng = np.random.default_rng(SEED)
+    rng = np.random.default_rng(args.seed)
     sample = labelled.iloc[
         np.sort(rng.choice(len(labelled), size=min(SAMPLE, len(labelled)), replace=False))
     ]

@@ -83,6 +83,8 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q273120", "protest", POLITICS, "событие"),
     ("Q7278", "political party", POLITICS, "организация"),
     ("Q49773", "social movement", POLITICS, "организация"),
+    # Третий круг 11.12.2026 по ручной проверке 300 (ошибка 11,5 %): класс — перед тем, что его перехватывал.
+    ("Q486972", "human settlement", PLACE, "место"),  # города уходили в «правительство»
     ("Q7188", "government", POLITICS, "организация"),
     ("Q820655", "statute", POLITICS, "понятие"),
     ("Q13406554", "sports competition", SPORT, "событие"),
@@ -124,7 +126,10 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q17517", "mobile phone", TECH, "продукт"),
     ("Q3231690", "car model", TECH, "продукт"),
     ("Q431289", "brand", TECH, "продукт"),
+    ("Q2095", "food", LIFESTYLE, "продукт"),  # выпечка уходила в «продукт»
+    ("Q1618899", "fashion label", LIFESTYLE, "бренд"),
     ("Q2424752", "product", TECH, "продукт"),
+    ("Q2385804", "educational institution", SCIENCE, "организация"),  # вузы и школы — в «компанию»
     ("Q783794", "company", TECH, "организация"),
     ("Q4830453", "business", TECH, "организация"),
     ("Q1445650", "holiday", RELIGION, "событие"),
@@ -132,13 +137,13 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q9174", "religion", RELIGION, "понятие"),
     ("Q178885", "deity", RELIGION, "понятие"),
     ("Q43115", "saint", RELIGION, "персона"),
-    ("Q2095", "food", LIFESTYLE, "продукт"),
     ("Q746549", "dish", LIFESTYLE, "продукт"),
     ("Q40050", "drink", LIFESTYLE, "продукт"),
     ("Q11460", "clothing", LIFESTYLE, "продукт"),
     ("Q3024240", "historical country", HISTORY, "место"),
     ("Q839954", "archaeological site", HISTORY, "место"),
     ("Q7725634", "literary work", HISTORY, "произведение"),
+    ("Q2334719", "legal case", POLITICS, "событие"),  # суды — в «письменное произведение»
     ("Q47461344", "written work", HISTORY, "произведение"),
     ("Q3305213", "painting", HISTORY, "произведение"),
     ("Q838948", "work of art", HISTORY, "произведение"),
@@ -182,7 +187,6 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q107359024", "class of election", POLITICS, "понятие"),
     ("Q11862829", "academic discipline", SCIENCE, "понятие"),
     ("Q65943", "theorem", SCIENCE, "понятие"),
-    ("Q24034552", "mathematical concept", SCIENCE, "понятие"),
     ("Q112826905", "class of anatomical entity", SCIENCE, "понятие"),
     ("Q22988604", "mythological Greek character", RELIGION, "персонаж"),
     ("Q2239243", "mythical creature", RELIGION, "персонаж"),
@@ -204,11 +208,13 @@ ANCHORS: tuple[tuple[str, str, str, str], ...] = (
     ("Q811979", "built structure", PLACE, "место"),
     ("Q728937", "railway line", PLACE, "место"),
     ("Q2221906", "geographic location", PLACE, "место"),
-    ("Q486972", "human settlement", PLACE, "место"),
     ("Q6256", "country", PLACE, "место"),
     ("Q3624078", "sovereign state", PLACE, "место"),
+    ("Q132241", "festival", RELIGION, "событие"),  # ниже «музыкального фестиваля»
+    ("Q82821", "tradition", RELIGION, "событие"),
     ("Q1656682", "planned event", NEWS, "событие"),
     ("Q1190554", "occurrence", NEWS, "событие"),
+    ("Q1530022", "religious organization", RELIGION, "организация"),
     ("Q43229", "organization", NEWS, "организация"),
     ("Q5", "human", PERSONS, "персона"),
 )
