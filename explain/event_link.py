@@ -97,8 +97,12 @@ def add_i3(
     near = (rows["date"] - pd.to_datetime(rows["t0"])).abs() <= pd.Timedelta(days=DATE_WINDOW)
     dated_idx = set(rows.loc[near, "index"])
     iso_of = {q: iso for iso, q in country_qids.items()}
-    place_country = events[events["prop"] == "_place_P17"].set_index("qid")["value"].map(iso_of)
-    places = events[events["prop"] == "P276"].assign(iso=lambda d: d["value"].map(place_country))
+    # У места бывает несколько стран (11.12.2026: дубли в индексе ломали сопоставление) — соединение, а не индекс.
+    place_country = events.loc[events["prop"] == "_place_P17", ["qid", "value"]]
+    place_country = place_country.assign(iso=place_country["value"].map(iso_of))[["qid", "iso"]]
+    places = events.loc[events["prop"] == "P276", ["qid", "value"]].merge(
+        place_country.rename(columns={"qid": "value"}), on="value"
+    )
     own = p17.assign(iso=p17["value"].map(iso_of))[["qid", "iso"]]
     linked = pd.concat([own, places[["qid", "iso"]]]).dropna().groupby("qid")["iso"].agg(set)
     out = table.copy()

@@ -31,6 +31,7 @@ def test_i3_dated_and_event() -> None:
             ("Qgig", "P585", "2024-06-01T00:00:00Z"),  # 9 дней назад
             ("Qgig", "P276", "Qparis"),
             ("Qparis", "_place_P17", "Q142"),
+            ("Qparis", "_place_P17", "Q999"),  # у места две страны — не ломает сопоставление
         ],
         columns=["qid", "prop", "value"],
     )
