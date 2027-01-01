@@ -24,7 +24,7 @@ matplotlib-inline==0.2.2
 narwhals==2.30.0
 nest-asyncio2==1.7.4
 networkx==3.7
-numpy==2.5.5
+numpy==2.6.0
 packaging==26.4
 pandas==3.1.2
 parso==0.8.7
