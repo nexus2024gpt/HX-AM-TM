@@ -42,7 +42,7 @@ pytest==9.2.0
 python-dateutil==4.0.0
 pyzmq==27.3.0
 ruff==0.17.6
-scikit-learn==1.9.1
+scikit-learn==1.10.0
 scipy==1.18.1
 stack-data==0.6.3
 statsmodels==0.15.0
