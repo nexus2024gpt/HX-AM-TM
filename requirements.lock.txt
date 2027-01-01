@@ -37,7 +37,7 @@ psycopg==3.3.9
 psycopg-binary==3.3.9
 pure_eval==0.2.4
 pyarrow==26.0.1
-Pygments==2.21.0
+Pygments==2.21.1
 pytest==9.2.0
 python-dateutil==4.0.0
 pyzmq==27.3.0
